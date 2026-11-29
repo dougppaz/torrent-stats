@@ -38,20 +38,18 @@ Notice that two distinct task document IDs (`bf7bcdd5` and `99c98deb`) existed i
 3. **Repeated Claiming**:
    When the worker polls for tasks again (`POST /worker/tasks/claim`), `TaskRepository.find_claimable()` returns the remaining pending duplicate task (`99c98deb`), causing the worker to re-scrape and re-upload the same torrent unnecessarily.
 
-## 4. Production Evidence Gathering via Docker (Pure Docker Commands)
+## 4. Evaluation of the System's Task Deduplication Mechanism
 
-To inspect production state without `docker-compose`, operators can use standard `docker` commands:
+- **Reactive Design**: The current task deduplication mechanism (`TaskClaimController.cleanup_duplicate_tasks(info_hash)`) is strictly **reactive**. It only triggers when a worker calls `POST /worker/tasks/claim` and selects a top task candidate. It does not prevent duplicate task creation at the API request or insertion layer.
+- **Scope Limitations**: `cleanup_duplicate_tasks` groups by `(task_type, tracker_url)` and deletes older non-active tasks. However, it relies on `find_by_info_hash(info_hash)` and individual delete operations, which can be vulnerable to race conditions under concurrent API requests (`GET /torrents/{hash}`).
+- **Completion Blind Spot**: When task completion is reported via `POST /worker/torrents` or `POST /worker/torrents/{hash}/stats`, controllers use `next(...)` to locate a single matching task rather than marking **all** duplicate pending/active tasks for that `info_hash` and `task_type` as completed or cleaning them up simultaneously.
+- **Lack of Document-Level Uniqueness**: Task document IDs include random UUID fragments (`uuid4().hex[:8]`), allowing multiple task documents for the same `info_hash` and `task_type` to coexist in CouchDB without database-level unique key constraints.
 
-1. **Find CouchDB container ID or name**:
-   ```bash
-   docker ps
-   ```
-2. **Inspect task documents for the affected info_hash in CouchDB (`torrent_stats_tasks`)**:
-   ```bash
-   docker exec -it <couchdb_container_id_or_name> curl -s http://admin:password@localhost:5984/torrent_stats_tasks/_all_docs?include_docs=true
-   ```
-   *(Replace `admin:password` with actual credentials if needed, or query without auth if not required)*
-3. **Query tasks by info_hash using Mango query inside container**:
-   ```bash
-   docker exec -it <couchdb_container_id_or_name> curl -s -X POST http://localhost:5984/torrent_stats_tasks/_find -H "Content-Type: application/json" -d '{"selector": {"info_hash": "0d323a3e19362269f3c759400a224ba94b68de8c"}}'
-   ```
+## 5. Production Evidence Gathering via Docker (Auxiliary Script)
+
+To assist operators in inspecting production state without `docker-compose`, an auxiliary helper script has been provided at **`scripts/investigate_tasks.sh`**. 
+
+Operators can run it on the production server:
+```bash
+./scripts/investigate_tasks.sh [info_hash]
+```
