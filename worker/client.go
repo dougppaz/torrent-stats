@@ -39,11 +39,11 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
-func NewClient(apiURL, workerKey string) *Client {
+func NewClient(apiURL, workerKey string, timeout time.Duration) *Client {
 	return &Client{
 		APIURL:     apiURL,
 		WorkerKey:  workerKey,
-		HTTPClient: &http.Client{Timeout: 10 * time.Second},
+		HTTPClient: &http.Client{Timeout: timeout},
 	}
 }
 

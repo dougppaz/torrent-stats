@@ -17,7 +17,7 @@ func main() {
 
 	log.Printf("Initializing worker with API URL: %s", config.APIURL)
 
-	client := NewClient(config.APIURL, config.WorkerKey)
+	client := NewClient(config.APIURL, config.WorkerKey, config.HTTPTimeout)
 	worker := NewWorker(client, config.ClaimInterval, config.ScrapeTimeout)
 
 	ctx, cancel := context.WithCancel(context.Background())
