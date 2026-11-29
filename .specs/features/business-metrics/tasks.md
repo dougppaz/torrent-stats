@@ -45,8 +45,8 @@
 ## Checks
 
 **C1** - GET /metrics includes torrents_total and tasks_total (S1.1)
-Proof: `poetry run pytest tests/test_api_metrics.py -k test_metrics_endpoint`
+Proof: `poetry run pytest tests/test_api_metrics.py -k test_metrics_endpoint --no-cov`
 **C2** - tasks_total correctly groups by type and status (S1.2)
-Proof: `poetry run pytest tests/test_api_metrics.py -k test_metrics_tasks_grouping`
+Proof: `poetry run pytest tests/test_api_metrics.py -k test_metrics_tasks_grouping --no-cov`
 **C3** - torrents_total reports exact count (S1.3)
-Proof: `poetry run pytest tests/test_api_metrics.py -k test_metrics_torrents_total`
+Proof: `poetry run pytest tests/test_api_metrics.py -k test_metrics_torrents_total --no-cov`
