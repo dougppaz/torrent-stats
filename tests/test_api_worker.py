@@ -465,6 +465,11 @@ def test_torrent_upload_completes_all_duplicate_tasks():
     mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
         info_hash=VALID_HASH
     )
+    mock_storage_manager.upload_torrent.return_value = (
+        "default",
+        {"target_path": "foo"},
+        "url",
+    )
 
     app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
