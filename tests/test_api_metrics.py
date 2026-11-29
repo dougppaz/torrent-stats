@@ -8,22 +8,18 @@ from torrent_stats.interfaces.api.main import app
 client = TestClient(app)
 
 
-@patch("torrent_stats.services.metrics.CouchDBClient")
-def test_metrics_endpoint(mock_client_cls):
-    mock_client = MagicMock()
-    mock_client_cls.return_value = mock_client
-    mock_db = MagicMock()
-    mock_client.get_db.return_value = mock_db
+@patch("torrent_stats.services.metrics.TorrentMetadataRepository")
+@patch("torrent_stats.services.metrics.TaskRepository")
+def test_metrics_endpoint(mock_task_repo_cls, mock_torrent_repo_cls):
+    mock_torrent_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo_cls.return_value = mock_torrent_repo
+    mock_task_repo_cls.return_value = mock_task_repo
 
-    mock_db.__iter__.return_value = iter(["doc1", "doc2"])
-    mock_db.get.side_effect = lambda doc_id: {
-        "doc1": {"_id": "doc1", "info_hash": "abc123hash"},
-        "doc2": {
-            "_id": "doc2",
-            "task_type": "scrape_torrent",
-            "status": "pending",
-        },
-    }.get(doc_id)
+    mock_torrent_repo.count_torrents.return_value = 5
+    mock_task_repo.count_by_type_and_status.return_value = {
+        ("scrape_torrent", "pending"): 2,
+    }
 
     response = client.get("/metrics")
     assert response.status_code == 200
@@ -32,26 +28,19 @@ def test_metrics_endpoint(mock_client_cls):
     assert "tasks_total" in text
 
 
-@patch("torrent_stats.services.metrics.CouchDBClient")
-def test_metrics_tasks_grouping(mock_client_cls):
-    mock_client = MagicMock()
-    mock_client_cls.return_value = mock_client
-    mock_db = MagicMock()
-    mock_client.get_db.return_value = mock_db
+@patch("torrent_stats.services.metrics.TorrentMetadataRepository")
+@patch("torrent_stats.services.metrics.TaskRepository")
+def test_metrics_tasks_grouping(mock_task_repo_cls, mock_torrent_repo_cls):
+    mock_torrent_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo_cls.return_value = mock_torrent_repo
+    mock_task_repo_cls.return_value = mock_task_repo
 
-    mock_db.__iter__.return_value = iter(["doc1", "doc2"])
-    mock_db.get.side_effect = lambda doc_id: {
-        "doc1": {
-            "_id": "doc1",
-            "task_type": "scrape_torrent",
-            "status": "pending",
-        },
-        "doc2": {
-            "_id": "doc2",
-            "task_type": "scrape_stats",
-            "status": "completed",
-        },
-    }.get(doc_id)
+    mock_torrent_repo.count_torrents.return_value = 1
+    mock_task_repo.count_by_type_and_status.return_value = {
+        ("scrape_torrent", "pending"): 2,
+        ("scrape_stats", "completed"): 3,
+    }
 
     response = client.get("/metrics")
     assert response.status_code == 200
@@ -62,21 +51,19 @@ def test_metrics_tasks_grouping(mock_client_cls):
     assert 'status="completed"' in text
 
 
-@patch("torrent_stats.services.metrics.CouchDBClient")
-def test_metrics_torrents_total(mock_client_cls):
-    mock_client = MagicMock()
-    mock_client_cls.return_value = mock_client
-    mock_db = MagicMock()
-    mock_client.get_db.return_value = mock_db
+@patch("torrent_stats.services.metrics.TorrentMetadataRepository")
+@patch("torrent_stats.services.metrics.TaskRepository")
+def test_metrics_torrents_total(mock_task_repo_cls, mock_torrent_repo_cls):
+    mock_torrent_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo_cls.return_value = mock_torrent_repo
+    mock_task_repo_cls.return_value = mock_task_repo
 
-    mock_db.__iter__.return_value = iter(["doc1", "doc2"])
-    mock_db.get.side_effect = lambda doc_id: {
-        "doc1": {"_id": "doc1", "info_hash": "abc123hash1"},
-        "doc2": {"_id": "doc2", "info_hash": "abc123hash2"},
-    }.get(doc_id)
+    mock_torrent_repo.count_torrents.return_value = 42
+    mock_task_repo.count_by_type_and_status.return_value = {}
 
     response = client.get("/metrics")
     assert response.status_code == 200
     text = response.text
     assert "torrents_total" in text
-    assert "2.0" in text or "torrents_total 2" in text
+    assert "42.0" in text or "torrents_total 42" in text

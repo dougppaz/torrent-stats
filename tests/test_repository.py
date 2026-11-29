@@ -10,26 +10,23 @@ from torrent_stats.db.repository import (
 )
 
 
-def test_torrent_metadata_repository():
+def test_torrent_metadata_repository_count_torrents():
     mock_client = MagicMock()
-    mock_client.get_doc.return_value = {
-        "_id": "abc123hash",
-        "info_hash": "abc123hash",
-        "name": "Mock Torrent",
-        "total_size": 2048,
-    }
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+
+    # Success view
+    row = MagicMock()
+    row.value = 5
+    mock_db.view.return_value = [row]
+
     repo = TorrentMetadataRepository(client=mock_client)
-    result = repo.find_by_info_hash("abc123hash")
-    assert result is not None
-    assert result.name == "Mock Torrent"
+    assert repo.count_torrents() == 5
 
-    # Test get returning None
-    mock_client.get_doc.return_value = None
-    assert repo.get("notfound") is None
-
-    mock_client.save_doc.return_value = {"id": "abc123hash", "rev": "1-rev"}
-    saved = repo.save(result)
-    assert saved.info_hash == "abc123hash"
+    # Fallback exception
+    mock_db.view.side_effect = Exception("error")
+    mock_client.find_by_selector.return_value = [{"info_hash": "a"}]
+    assert repo.count_torrents() == 1
 
 
 def test_torrent_metadata_get_or_create():
@@ -108,19 +105,28 @@ def test_task_repository_find_claimable():
     assert tasks[1].id == "t2"
 
 
-def test_task_repository_find_claimable_fallback():
+def test_task_repository_count_by_type_and_status():
     mock_client = MagicMock()
     mock_db = MagicMock()
     mock_client.get_db.return_value = mock_db
 
-    mock_db.view.side_effect = Exception("view error")
-    mock_db.__iter__.return_value = ["t1"]
-    mock_db.get.return_value = {"_id": "t1", "info_hash": "abc", "status": "pending"}
+    # Success view
+    row = MagicMock()
+    row.key = ["scrape_torrent", "pending"]
+    row.value = 3
+    mock_db.view.return_value = [row]
 
     repo = TaskRepository(client=mock_client)
-    tasks = repo.find_claimable()
-    assert len(tasks) == 1
-    assert tasks[0].id == "t1"
+    counts = repo.count_by_type_and_status()
+    assert counts == {("scrape_torrent", "pending"): 3}
+
+    # Fallback exception
+    mock_db.view.side_effect = Exception("error")
+    mock_client.find_by_selector.return_value = [
+        {"task_type": "scrape_stats", "status": "completed"}
+    ]
+    fallback_counts = repo.count_by_type_and_status()
+    assert fallback_counts == {("scrape_stats", "completed"): 1}
 
 
 def test_tracker_stats_repository():
