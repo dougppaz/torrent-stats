@@ -7,40 +7,25 @@ echo "=== 1. Listing running Docker containers ==="
 docker ps
 
 echo ""
-echo "=== 2. Finding CouchDB container ID/name ==="
-CONTAINER_ID=$(docker ps --filter "ancestor=couchdb" --format "{{.ID}}" | head -n 1)
-if [ -z "$CONTAINER_ID" ]; then
-    CONTAINER_ID=$(docker ps --format "{{.Names}}" | grep -i "couchdb" | head -n 1)
+echo "=== 2. Finding API and CouchDB container names/IDs ==="
+API_CONTAINER=$(docker ps --format "{{.Names}}" | grep -i "api" | head -n 1)
+COUCHDB_CONTAINER=$(docker ps --format "{{.Names}}" | grep -i "couchdb" | head -n 1)
+
+echo "Found API container: $API_CONTAINER"
+echo "Found CouchDB container: $COUCHDB_CONTAINER"
+
+if [ -z "$API_CONTAINER" ]; then
+    API_CONTAINER=$(docker ps --format "{{.ID}}" | head -n 1)
 fi
 
-if [ -z "$CONTAINER_ID" ]; then
-    echo "ERROR: Could not find running CouchDB container automatically."
-    echo "Please set COUCHDB_CONTAINER manually or check 'docker ps'."
-    exit 1
-fi
-
-echo "Found CouchDB container: $CONTAINER_ID"
-
 echo ""
-echo "=== 3. Listing all tasks in 'torrent_stats_tasks' database ==="
-docker exec -it "$CONTAINER_ID" curl -s http://couchdb:couchdb@localhost:5984/torrent_stats_tasks/_all_docs?include_docs=true
-
-echo ""
-echo "=== 4. Querying tasks for a specific info_hash (Mango query) ==="
-# Usage: ./scripts/investigate_tasks.sh <info_hash>
-INFO_HASH="${1:-0d323a3e19362269f3c759400a224ba94b68de8c}"
-echo "Querying tasks for info_hash: $INFO_HASH"
-
-docker exec -it "$CONTAINER_ID" curl -s -X POST http://couchdb:couchdb@localhost:5984/torrent_stats_tasks/_find \
-  -H "Content-Type: application/json" \
-  -d "{\"selector\": {\"info_hash\": \"$INFO_HASH\"}}"
-
-echo ""
-echo "=== 5. Scanning for duplicate tasks grouped by (info_hash, task_type) ==="
-docker exec -it "$CONTAINER_ID" python3 -c '
-import urllib.request, json
+echo "=== 3. Scanning for duplicate tasks grouped by (info_hash, task_type) via API container ==="
+docker exec -it "$API_CONTAINER" python3 -c '
+import urllib.request, json, os
+couch_url = os.environ.get("COUCHDB_URL", "http://admin:admin@couchdb:5984")
+tasks_url = f"{couch_url}/torrent_stats_tasks/_all_docs?include_docs=true"
 try:
-    req = urllib.request.urlopen("http://couchdb:couchdb@localhost:5984/torrent_stats_tasks/_all_docs?include_docs=true")
+    req = urllib.request.urlopen(tasks_url)
     data = json.loads(req.read().decode())
     counts = {}
     for row in data.get("rows", []):
