@@ -119,3 +119,55 @@ func TestParseConfig_MissingMandatory(t *testing.T) {
 		t.Fatal("expected error for missing worker key, got nil")
 	}
 }
+
+func TestParseConfig_DefaultHTTPTimeout(t *testing.T) {
+	args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123"}
+	env := func(key string) (string, bool) { return "", false }
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.HTTPTimeout != 120*time.Second {
+		t.Errorf("expected default HTTPTimeout 120s, got %v", cfg.HTTPTimeout)
+	}
+}
+
+func TestParseConfig_HTTPTimeoutWithFlag(t *testing.T) {
+	args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123", "--http-timeout", "45s"}
+	env := func(key string) (string, bool) { return "", false }
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.HTTPTimeout != 45*time.Second {
+		t.Errorf("expected HTTPTimeout 45s, got %v", cfg.HTTPTimeout)
+	}
+}
+
+func TestParseConfig_HTTPTimeoutWithEnv(t *testing.T) {
+	args := []string{}
+	env := func(key string) (string, bool) {
+		switch key {
+		case "TORRENT_STATS_API_URL":
+			return "http://env-api:8000", true
+		case "TORRENT_STATS_WORKER_KEY":
+			return "env-key", true
+		case "TORRENT_STATS_HTTP_TIMEOUT":
+			return "90s", true
+		}
+		return "", false
+	}
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.HTTPTimeout != 90*time.Second {
+		t.Errorf("expected HTTPTimeout 90s, got %v", cfg.HTTPTimeout)
+	}
+}

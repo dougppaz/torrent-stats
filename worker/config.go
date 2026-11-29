@@ -11,6 +11,7 @@ type Config struct {
 	WorkerKey     string
 	ClaimInterval time.Duration
 	ScrapeTimeout time.Duration
+	HTTPTimeout   time.Duration
 }
 
 func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Config, error) {
@@ -20,6 +21,7 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 	var workerKeyFlag string
 	var claimIntervalFlag string
 	var scrapeTimeoutFlag string
+	var httpTimeoutFlag string
 
 	fs.StringVar(&apiURLFlag, "api-url", "", "API URL")
 	fs.StringVar(&apiURLFlag, "u", "", "API URL (shorthand)")
@@ -28,6 +30,7 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 	fs.StringVar(&claimIntervalFlag, "claim-interval", "", "Claim polling interval (e.g. 30s)")
 	fs.StringVar(&claimIntervalFlag, "i", "", "Claim polling interval (shorthand)")
 	fs.StringVar(&scrapeTimeoutFlag, "scrape-timeout", "", "Metadata scrape timeout (e.g. 4m)")
+	fs.StringVar(&httpTimeoutFlag, "http-timeout", "", "HTTP client timeout (e.g. 120s)")
 
 	if err := fs.Parse(arguments); err != nil {
 		return nil, err
@@ -78,6 +81,17 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 		}
 	}
 
+	httpTimeoutStr := httpTimeoutFlag
+	if httpTimeoutStr == "" {
+		if val, ok := envLookup("TORRENT_STATS_HTTP_TIMEOUT"); ok {
+			httpTimeoutStr = val
+		} else if val, ok := envLookup("HTTP_TIMEOUT"); ok {
+			httpTimeoutStr = val
+		} else if val, ok := envLookup("TORRENT_HTTP_TIMEOUT"); ok {
+			httpTimeoutStr = val
+		}
+	}
+
 	if apiURL == "" {
 		return nil, fmt.Errorf("missing required parameter: API URL (--api-url, TORRENT_STATS_API_URL or API_URL)")
 	}
@@ -103,10 +117,20 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 		scrapeTimeout = d
 	}
 
+	httpTimeout := 120 * time.Second
+	if httpTimeoutStr != "" {
+		d, err := time.ParseDuration(httpTimeoutStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid http timeout format %q: %w", httpTimeoutStr, err)
+		}
+		httpTimeout = d
+	}
+
 	return &Config{
 		APIURL:        apiURL,
 		WorkerKey:     workerKey,
 		ClaimInterval: claimInterval,
 		ScrapeTimeout: scrapeTimeout,
+		HTTPTimeout:   httpTimeout,
 	}, nil
 }

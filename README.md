@@ -142,3 +142,4 @@ The remote worker can be configured using environment variables or command-line 
 | `TORRENT_STATS_WORKER_KEY` | `--worker-key` / `-k` | *(Required)* | Worker authentication key (`X-Worker-Key`) |
 | `TORRENT_STATS_CLAIM_INTERVAL` | `--claim-interval` / `-i` | `30s` | Polling interval for claiming tasks |
 | `TORRENT_STATS_SCRAPE_TIMEOUT` | `--scrape-timeout` | `4m` | Timeout for scraping torrent metadata from DHT/trackers |
+| `TORRENT_STATS_HTTP_TIMEOUT` | `--http-timeout` | `120s` | HTTP client timeout for API requests (e.g. task claims and updates) |
