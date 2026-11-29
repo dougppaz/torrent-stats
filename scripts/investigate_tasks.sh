@@ -23,7 +23,7 @@ echo "Found CouchDB container: $CONTAINER_ID"
 
 echo ""
 echo "=== 3. Listing all tasks in 'torrent_stats_tasks' database ==="
-docker exec -it "$CONTAINER_ID" curl -s http://localhost:5984/torrent_stats_tasks/_all_docs?include_docs=true
+docker exec -it "$CONTAINER_ID" curl -s http://couchdb:couchdb@localhost:5984/torrent_stats_tasks/_all_docs?include_docs=true
 
 echo ""
 echo "=== 4. Querying tasks for a specific info_hash (Mango query) ==="
@@ -31,9 +31,39 @@ echo "=== 4. Querying tasks for a specific info_hash (Mango query) ==="
 INFO_HASH="${1:-0d323a3e19362269f3c759400a224ba94b68de8c}"
 echo "Querying tasks for info_hash: $INFO_HASH"
 
-docker exec -it "$CONTAINER_ID" curl -s -X POST http://localhost:5984/torrent_stats_tasks/_find \
+docker exec -it "$CONTAINER_ID" curl -s -X POST http://couchdb:couchdb@localhost:5984/torrent_stats_tasks/_find \
   -H "Content-Type: application/json" \
   -d "{\"selector\": {\"info_hash\": \"$INFO_HASH\"}}"
+
+echo ""
+echo "=== 5. Scanning for duplicate tasks grouped by (info_hash, task_type) ==="
+docker exec -it "$CONTAINER_ID" python3 -c '
+import urllib.request, json
+try:
+    req = urllib.request.urlopen("http://couchdb:couchdb@localhost:5984/torrent_stats_tasks/_all_docs?include_docs=true")
+    data = json.loads(req.read().decode())
+    counts = {}
+    for row in data.get("rows", []):
+        doc = row.get("doc", {})
+        if doc.get("_id", "").startswith("_"): continue
+        ih = doc.get("info_hash")
+        tt = doc.get("task_type")
+        st = doc.get("status")
+        key = (ih, tt)
+        counts.setdefault(key, []).append({"id": doc.get("_id"), "status": st, "created_at": doc.get("created_at")})
+    
+    found_dupes = False
+    for k, v in counts.items():
+        if len(v) > 1:
+            found_dupes = True
+            print(f"DUPLICATE FOUND -> InfoHash: {k[0]} | Type: {k[1]} | Count: {len(v)}")
+            for t in v:
+                print(f"  - Task ID: {t[\"id\"]} | Status: {t[\"status\"]} | CreatedAt: {t[\"created_at\"]}")
+    if not found_dupes:
+        print("No duplicate tasks found across (info_hash, task_type).")
+except Exception as e:
+    print(f"Error scanning tasks: {e}")
+'
 
 echo ""
 echo "=== Done ==="
