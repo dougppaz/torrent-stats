@@ -3,14 +3,18 @@ from __future__ import annotations
 from prometheus_client.core import GaugeMetricFamily
 from torrent_stats.db.client import CouchDBClient
 from torrent_stats.db.repository import TaskRepository, TorrentMetadataRepository
+from torrent_stats.settings import couchdb_settings
 
 
 class BusinessMetricsCollector:
     def collect(self):
         try:
-            db_client = CouchDBClient()
-            torrent_repo = TorrentMetadataRepository(db_client)
-            task_repo = TaskRepository(db_client)
+            torrent_client = CouchDBClient(db_name=couchdb_settings.couchdb_db_name)
+            tasks_client = CouchDBClient(db_name=couchdb_settings.couchdb_tasks_db_name)
+
+            torrent_repo = TorrentMetadataRepository(torrent_client)
+            task_repo = TaskRepository(tasks_client)
+
             torrents_count = torrent_repo.count_torrents()
             task_counts = task_repo.count_by_type_and_status()
         except Exception:  # noqa: BLE001

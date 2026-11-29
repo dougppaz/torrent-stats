@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 from torrent_stats.interfaces.api.main import app
+from torrent_stats.services.metrics import BusinessMetricsCollector
 
 client = TestClient(app)
 
@@ -67,3 +68,11 @@ def test_metrics_torrents_total(mock_task_repo_cls, mock_torrent_repo_cls):
     text = response.text
     assert "torrents_total" in text
     assert "42.0" in text or "torrents_total 42" in text
+
+
+@patch("torrent_stats.services.metrics.CouchDBClient")
+def test_metrics_collector_exception(mock_client_cls):
+    mock_client_cls.side_effect = Exception("db error")
+    collector = BusinessMetricsCollector()
+    families = list(collector.collect())
+    assert len(families) == 2

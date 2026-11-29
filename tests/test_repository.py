@@ -221,3 +221,18 @@ def test_base_repository_delete():
 
     mock_db.get.return_value = None
     assert repo.delete("notfound") is False
+
+
+def test_couchdb_client_create_db():
+    import couchdb
+    from torrent_stats.db.client import CouchDBClient
+
+    mock_server = MagicMock()
+    mock_server.__getitem__.side_effect = couchdb.ResourceNotFound
+    mock_db = MagicMock()
+    mock_server.create.return_value = mock_db
+    with patch("couchdb.Server", return_value=mock_server):
+        client = CouchDBClient(db_name="testdb")
+        db = client.get_db()
+        assert db == mock_db
+        mock_server.create.assert_called_once_with("testdb")
