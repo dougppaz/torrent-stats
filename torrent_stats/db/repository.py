@@ -59,6 +59,32 @@ class BaseRepository(Generic[T]):
 class TorrentMetadataRepository(BaseRepository[TorrentMetadata]):
     def __init__(self, client: CouchDBClient) -> None:
         super().__init__(TorrentMetadata, client=client)
+        self.ensure_view_exists()
+
+    def ensure_view_exists(self) -> None:
+        try:
+            db = self.client.get_db()
+            design_id = "_design/torrents"
+            doc = db.get(design_id)
+            view_map = """
+            function(doc) {
+                if (doc.info_hash) {
+                    emit(null, 1);
+                }
+            }
+            """
+            if not doc:
+                db.save(
+                    {
+                        "_id": design_id,
+                        "views": {"count": {"map": view_map, "reduce": "_count"}},
+                    }
+                )
+            elif "views" not in doc or "count" not in doc["views"]:
+                doc["views"] = {"count": {"map": view_map, "reduce": "_count"}}
+                db.save(doc)
+        except Exception:
+            logger.debug("Failed to ensure torrents view exists", exc_info=True)
 
     def find_by_info_hash(self, info_hash: str) -> TorrentMetadata | None:
         return self.get(info_hash)
@@ -71,6 +97,17 @@ class TorrentMetadataRepository(BaseRepository[TorrentMetadata]):
             torrent = TorrentMetadata(info_hash=info_hash)
             saved = self.save(torrent)
             return saved, True
+
+    def count_torrents(self) -> int:
+        try:
+            db = self.client.get_db()
+            res = db.view("torrents/count", group=False)
+            for row in res:
+                return int(row.value)
+            return 0
+        except Exception:  # noqa: BLE001
+            docs = self.client.find_by_selector({"info_hash": {"$exists": True}})
+            return len(docs)
 
 
 class WorkerKeyRepository(BaseRepository[WorkerKey]):
@@ -104,7 +141,7 @@ class TaskRepository(BaseRepository[TaskDocument]):
             db = self.client.get_db()
             design_id = "_design/tasks"
             doc = db.get(design_id)
-            view_map = """
+            claimable_map = """
             function(doc) {
                 if (doc.status) {
                     var lease = doc.lease_expires_at ? doc.lease_expires_at : "";
@@ -112,13 +149,58 @@ class TaskRepository(BaseRepository[TaskDocument]):
                 }
             }
             """
+            metrics_map = """
+            function(doc) {
+                if (doc.task_type && doc.status) {
+                    emit([doc.task_type, doc.status], 1);
+                }
+            }
+            """
             if not doc:
-                db.save({"_id": design_id, "views": {"claimable": {"map": view_map}}})
-            elif "views" not in doc or "claimable" not in doc["views"]:
-                doc["views"] = {"claimable": {"map": view_map}}
-                db.save(doc)
+                db.save(
+                    {
+                        "_id": design_id,
+                        "views": {
+                            "claimable": {"map": claimable_map},
+                            "metrics": {"map": metrics_map, "reduce": "_count"},
+                        },
+                    }
+                )
+            else:
+                updated = False
+                if "views" not in doc:
+                    doc["views"] = {}
+                if "claimable" not in doc["views"]:
+                    doc["views"]["claimable"] = {"map": claimable_map}
+                    updated = True
+                if "metrics" not in doc["views"]:
+                    doc["views"]["metrics"] = {"map": metrics_map, "reduce": "_count"}
+                    updated = True
+                if updated:
+                    db.save(doc)
         except Exception:
             logger.debug("Failed to ensure tasks view exists", exc_info=True)
+
+    def count_by_type_and_status(self) -> dict[tuple[str, str], int]:
+        try:
+            db = self.client.get_db()
+            res = db.view("tasks/metrics", group=True)
+            counts: dict[tuple[str, str], int] = {}
+            for row in res:
+                if row.key and len(row.key) == 2:
+                    t_type, t_status = str(row.key[0]), str(row.key[1])
+                    counts[(t_type, t_status)] = int(row.value)
+            return counts
+        except Exception:  # noqa: BLE001
+            docs = self.client.find_by_selector({"task_type": {"$exists": True}})
+            fallback_counts: dict[tuple[str, str], int] = {}
+            for d in docs:
+                if d and "task_type" in d and "status" in d:
+                    t_type = str(d["task_type"])
+                    t_status = str(d["status"])
+                    key = (t_type, t_status)
+                    fallback_counts[key] = fallback_counts.get(key, 0) + 1
+            return fallback_counts
 
     def find_by_info_hash(self, info_hash: str) -> list[TaskDocument]:
         docs = self.client.find_by_selector({"info_hash": info_hash})
