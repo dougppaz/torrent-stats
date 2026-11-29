@@ -13,7 +13,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-app = FastAPI(title=app_settings.app_name, version="1.3.0-rc2")
+app = FastAPI(title=app_settings.app_name, version="1.3.0")
 Instrumentator().instrument(app).expose(app)
 
 app.include_router(torrents_router)
