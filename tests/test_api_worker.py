@@ -438,3 +438,53 @@ def test_worker_task_fail_not_found():
         app.dependency_overrides.clear()
 
     assert response.status_code == 404
+
+
+def test_torrent_upload_completes_all_duplicate_tasks():
+    mock_worker_key_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo = MagicMock()
+    mock_storage_manager = MagicMock()
+
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    task1 = TaskDocument(
+        _id="task-1",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    task2 = TaskDocument(
+        _id="task-2",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    mock_task_repo.find_by_info_hash.return_value = [task1, task2]
+    mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
+        info_hash=VALID_HASH
+    )
+
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_torrent_repo
+    app.dependency_overrides[get_storage_manager] = lambda: mock_storage_manager
+
+    try:
+        response = client.post(
+            "/worker/torrents",
+            headers={"X-Worker-Key": "valid-key"},
+            data={
+                "info_hash": VALID_HASH,
+                "name": "Test Torrent",
+                "total_size": 2048,
+            },
+            files={"torrent_file": ("test.torrent", b"d8:announce...")},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert task1.status == "completed"
+    assert task2.status == "completed"

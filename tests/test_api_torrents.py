@@ -368,3 +368,28 @@ def test_get_torrent_renew_scrape_stats_cooldown_expired():
     assert response.status_code == 200
     mock_task_repo.delete.assert_not_called()
     mock_task_repo.save.assert_called()
+
+
+def test_torrent_controller_scrape_completed_guard():
+    mock_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
+    mock_storage = __import__("unittest.mock").mock.MagicMock()
+
+    mock_hit_counter.record_hit.return_value = (1, datetime.now(UTC))
+    meta = TorrentMetadata(info_hash=VALID_HASH, scrape_completed_at=datetime.now(UTC))
+    mock_repo.get_or_create.return_value = (meta, False)
+    mock_task_repo.find_by_info_hash.return_value = []
+
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
+    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    mock_task_repo.save.assert_not_called()

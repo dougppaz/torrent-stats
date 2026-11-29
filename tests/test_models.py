@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+
 from torrent_stats.db.models import (
     TorrentFile,
     TorrentMetadata,

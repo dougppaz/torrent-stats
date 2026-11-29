@@ -69,22 +69,24 @@ class TorrentUploadController:
         if not torrent:
             torrent = TorrentMetadata(info_hash=info_hash)
 
+        now = datetime.now(UTC)
         torrent.name = name
         torrent.total_size = total_size
         torrent.storage_profile_key = profile_key
         torrent.storage_params = final_params
         if parsed_files:
             torrent.files = parsed_files
+        torrent.scrape_completed_at = now
 
         self.torrent_repo.save(torrent)
 
         tasks = self.task_repo.find_by_info_hash(info_hash)
-        scrape_task = next((t for t in tasks if t.task_type == "scrape_torrent"), None)
-        now = datetime.now(UTC)
-        if scrape_task:
-            scrape_task.status = "completed"
-            scrape_task.updated_at = now
-            self.task_repo.save(scrape_task)
+        scrape_tasks = [t for t in tasks if t.task_type == "scrape_torrent"]
+        if scrape_tasks:
+            for scrape_task in scrape_tasks:
+                scrape_task.status = "completed"
+                scrape_task.updated_at = now
+                self.task_repo.save(scrape_task)
         else:
             self.task_repo.save(
                 TaskDocument(
