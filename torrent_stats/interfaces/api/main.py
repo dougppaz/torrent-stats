@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI
+from prometheus_fastapi_instrumentator import Instrumentator
 from torrent_stats.interfaces.api.routers.torrents import router as torrents_router
 from torrent_stats.interfaces.api.routers.worker import router as worker_router
 from torrent_stats.settings import app_settings
@@ -13,6 +14,7 @@ logging.basicConfig(
 )
 
 app = FastAPI(title=app_settings.app_name, version="1.3.0-rc2")
+Instrumentator().instrument(app).expose(app)
 
 app.include_router(torrents_router)
 app.include_router(worker_router)
