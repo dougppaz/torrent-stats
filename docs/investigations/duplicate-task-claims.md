@@ -2,54 +2,36 @@
 
 ## 1. Description & Context
 
-Production logs show instances where a worker successfully completes a `scrape_torrent` task for a specific `info_hash` (`0d323a3e19362269f3c759400a224ba94b68de8c`), only for another (or duplicate) task with a different `task_id` for the exact same `info_hash` to be claimed and processed shortly after:
-
-```
-Nov 29 22:37:47 ap403-ada torrent-stats-worker[2009253]: 2026/11/29 22:37:47 Claimed task task-0d323a3e19362269f3c759400a224ba94b68de8c-scrape_torrent-bf7bcdd5 (type: scrape_torrent, hash: 0d323a3e19362269f3c759400a224ba94b68de8c)
-Nov 29 22:37:47 ap403-ada torrent-stats-worker[2009253]: 2026/11/29 22:37:47 [INFO] Executing scrape_torrent for task_id=task-0d323a3e19362269f3c759400a224ba94b68de8c-scrape_torrent-bf7bcdd5...
-Nov 29 22:37:53 ap403-ada torrent-stats-worker[2009253]: 2026/11/29 22:37:53 [INFO] Successfully scraped and uploaded torrent info_hash=0d323a3e19362269f3c759400a224ba94b68de8c...
-Nov 29 22:38:17 ap403-ada torrent-stats-worker[2009253]: 2026/11/29 22:38:17 Claimed task task-0d323a3e19362269f3c759400a224ba94b68de8c-scrape_torrent-99c98deb (type: scrape_torrent, hash: 0d323a3e19362269f3c759400a224ba94b68de8c)
-Nov 29 22:38:17 ap403-ada torrent-stats-worker[2009253]: 2026/11/29 22:38:17 [INFO] Executing scrape_torrent for task_id=task-0d323a3e19362269f3c759400a224ba94b68de8c-scrape_torrent-99c98deb...
-Nov 29 22:38:20 ap403-ada torrent-stats-worker[2009253]: 2026/11/29 22:38:20 [INFO] Successfully scraped and uploaded torrent info_hash=0d323a3e19362269f3c759400a224ba94b68de8c...
-```
+Production logs show instances where a worker successfully completes a `scrape_torrent` task for a specific `info_hash` (`0d323a3e19362269f3c759400a224ba94b68de8c`), only for another (or duplicate) task with a different `task_id` for the exact same `info_hash` to be claimed and processed shortly after (e.g. task `e161f59e` at 22:56:23).
 
 ## 2. Case Data & Evidence
 
 - **Info Hash**: `0d323a3e19362269f3c759400a224ba94b68de8c`
-- **Task 1 ID**: `task-0d323a3e19362269f3c759400a224ba94b68de8c-scrape_torrent-bf7bcdd5` (Claimed at 22:37:47, completed successfully)
-- **Task 2 ID**: `task-0d323a3e19362269f3c759400a224ba94b68de8c-scrape_torrent-99c98deb` (Claimed at 22:38:17, completed successfully)
+- **Task IDs observed**: `bf7bcdd5`, `99c98deb`, and now `e161f59e`.
+- **Behavior**: Even after successfully completing a scrape and upload, subsequent calls to `GET /torrents/{hash}` trigger the recreation of a brand new `scrape_torrent` task.
 
-Notice that two distinct task document IDs (`bf7bcdd5` and `99c98deb`) existed in the database for the same `info_hash` and task type (`scrape_torrent`).
+## 3. Root Cause Analysis: The Task Re-Creation Loop
 
-## 3. Root Cause Analysis Hypothesis
-
-1. **Duplicate Task Creation**:
-   When clients query `GET /torrents/{hash}` or when torrents are inspected/created, new `TaskDocument` instances are generated. Because task IDs include a random hex suffix (`uuid4().hex[:8]`), multiple pending task documents can be created for the same `info_hash` and `task_type` if concurrency or race conditions occur (or if previous tasks were in certain states that allowed task recreation).
-2. **Partial Task Completion Handling**:
-   When a worker finishes uploading a torrent via `POST /worker/torrents`, `TorrentUploadController.upload_torrent()` (`torrent_stats/controllers/upload_torrent.py`) updates task completion:
+1. **Task Completion**: A worker successfully scrapes and uploads the torrent (`POST /worker/torrents`), marking the task status as `"completed"`.
+2. **Task Deletion / Cleanup**: `TaskClaimController.cleanup_duplicate_tasks()` or other maintenance routines delete old or redundant task documents (including `"completed"` ones if multiple tasks exist).
+3. **Flawed Re-Creation Guard (`TorrentController.get_torrent`)**:
+   In `torrent_stats/controllers/torrents.py`:
    ```python
-   tasks = self.task_repo.find_by_info_hash(info_hash)
-   scrape_task = next((t for t in tasks if t.task_type == "scrape_torrent"), None)
-   if scrape_task:
-       scrape_task.status = "completed"
-       self.task_repo.save(scrape_task)
+   latest_scrape_torrent = next(
+       (t for t in existing_tasks if t.task_type == "scrape_torrent"), None
+   )
+   should_create_torrent = False
+   if not latest_scrape_torrent or (...):
+       should_create_torrent = True
    ```
-   `next(...)` only marks the *first* matching task as `completed`, leaving any other duplicate `scrape_torrent` tasks (such as `99c98deb`) still in `pending` status.
-3. **Repeated Claiming**:
-   When the worker polls for tasks again (`POST /worker/tasks/claim`), `TaskRepository.find_claimable()` returns the remaining pending duplicate task (`99c98deb`), causing the worker to re-scrape and re-upload the same torrent unnecessarily.
+   If the completed task document was deleted or cleaned up, `latest_scrape_torrent` evaluates to `None`.
+4. **Infinite Re-Scrape Loop**: Because `latest_scrape_torrent` is `None`, the API concludes that no scrape has ever been attempted for this torrent, and **re-creates a new `pending` task (`scrape_torrent`)**. The worker then claims and re-scrapes the already completed torrent indefinitely.
 
 ## 4. Evaluation of the System's Task Deduplication Mechanism
 
-- **Reactive Design**: The current task deduplication mechanism (`TaskClaimController.cleanup_duplicate_tasks(info_hash)`) is strictly **reactive**. It only triggers when a worker calls `POST /worker/tasks/claim` and selects a top task candidate. It does not prevent duplicate task creation at the API request or insertion layer.
-- **Scope Limitations**: `cleanup_duplicate_tasks` groups by `(task_type, tracker_url)` and deletes older non-active tasks. However, it relies on `find_by_info_hash(info_hash)` and individual delete operations, which can be vulnerable to race conditions under concurrent API requests (`GET /torrents/{hash}`).
-- **Completion Blind Spot**: When task completion is reported via `POST /worker/torrents` or `POST /worker/torrents/{hash}/stats`, controllers use `next(...)` to locate a single matching task rather than marking **all** duplicate pending/active tasks for that `info_hash` and `task_type` as completed or cleaning them up simultaneously.
-- **Lack of Document-Level Uniqueness**: Task document IDs include random UUID fragments (`uuid4().hex[:8]`), allowing multiple task documents for the same `info_hash` and `task_type` to coexist in CouchDB without database-level unique key constraints.
+- **Reactive Design**: Task deduplication only runs during task claiming, not during task creation or torrent retrieval.
+- **Missing Historical Memory**: Relying solely on the presence of a task document in `existing_tasks` to prevent task re-creation causes infinite re-scraping whenever completed task documents are cleaned up or deleted. A permanent record (or state flag on `TorrentMetadata`, such as `scraped: bool` or `scrape_completed_at`) is needed to prevent re-creating tasks for successfully processed torrents.
 
 ## 5. Production Evidence Gathering via Docker (Auxiliary Script)
 
-To assist operators in inspecting production state without `docker-compose`, an auxiliary helper script has been provided at **`scripts/investigate_tasks.sh`**. 
-
-Operators can run it on the production server:
-```bash
-./scripts/investigate_tasks.sh [info_hash]
-```
+To assist operators in inspecting production state without `docker-compose`, an auxiliary helper script has been provided at **`scripts/investigate_tasks.sh`**.
