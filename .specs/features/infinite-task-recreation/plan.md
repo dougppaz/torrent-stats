@@ -1,38 +1,36 @@
-# Fix Infinite Task Re-Creation & Task Duplication
+# Fix Infinite Task Re-Creation & Task Duplication (Task Existence & Reset Architecture)
 
-**Approved**: 2026-11-29 - user: "sim, vamos implementar"
+**Approved**: 2026-11-29 - user: "tente outra abordagem (sem storage_params nem scrape_completed_at, por existencia e reset de tasks)"
 
 ## Problem
 
-When workers complete a `scrape_torrent` task and upload a torrent, task maintenance routines or cleanup jobs occasionally delete completed task documents. Because `TorrentController.get_torrent()` relies solely on the presence of an active or recent task document in CouchDB to determine whether a scrape has been attempted, deleting the completed task document causes the API to falsely conclude that the torrent has never been scraped. 
+When workers complete a `scrape_torrent` task and upload a torrent, task maintenance routines or cleanup jobs occasionally delete completed task documents. Because `TorrentController.get_torrent()` previously checked only for *active* tasks (`pending`, `claimed`, `scraping`), deleting completed task documents caused the API to falsely conclude that no scrape task existed, triggering an infinite re-scraping loop and creating duplicate task documents.
 
-This triggers an infinite re-scraping loop where the API continuously re-creates new `pending` tasks for already completed torrents, and multiple duplicate task documents proliferate in the database.
-
-When this ships, successfully scraped torrents record permanent completion state on `TorrentMetadata`, preventing any future re-creation of `scrape_torrent` tasks even if task documents are cleaned up or deleted, and upload controllers properly resolve and complete all duplicate tasks.
+When this ships, task creation guards rely strictly on task history in `TaskRepository`: if any `scrape_torrent` task already exists for an `info_hash` (regardless of status: `completed`, `pending`, `claimed`, `scraping`), a new task document is **never** created. If existing tasks are `failed` and their failure cooldown has expired, the system **resets the existing task to `pending`** instead of spawning a new duplicate document.
 
 ## Shape
 
-This builds upon `TorrentMetadata` model fields, `TorrentController` (existing), and `TorrentUploadController` (existing) to decouple task history from task re-creation guards.
+This builds upon `TorrentController` and `TaskRepository` to enforce strict task existence and failure resetting.
 
-1. **Persistent Completion State (`TorrentMetadata`)**:
-   - Add `scrape_completed_at: datetime | None = None` to `TorrentMetadata` model in `torrent_stats/db/models.py`.
-2. **Guarded Task Re-Creation (`TorrentController`)**:
-   - In `TorrentController.get_torrent()` (`torrent_stats/controllers/torrents.py`), check `if torrent.scrape_completed_at is not None` in addition to checking active tasks. If `scrape_completed_at` is set, do not re-create a `scrape_torrent` task.
-3. **Comprehensive Task Completion & State Update (`TorrentUploadController`)**:
-   - In `TorrentUploadController.upload_torrent()` (`torrent_stats/controllers/upload_torrent.py`), update `torrent.scrape_completed_at = now` and mark **all** matching `scrape_torrent` tasks for that `info_hash` as `"completed"` (instead of using `next(...)` for only the first task).
+1. **Strict Task Existence Guard (`TorrentController`)**:
+   - In `TorrentController.get_torrent()` (`torrent_stats/controllers/torrents.py`), check if **any** `scrape_torrent` task exists for the `info_hash` across all statuses (`completed`, `pending`, `claimed`, `scraping`, `failed`).
+   - If *any* non-failed task exists (or failed task within cooldown), do not create a new task.
+   - If all existing tasks are `failed` and cooldown has expired, reset the latest failed task's status to `pending` and clear error/timestamps instead of creating a duplicate document.
+   - Only create a brand new task document if **zero** `scrape_torrent` tasks exist for that `info_hash`.
+2. **Comprehensive Completion (`TorrentUploadController`)**:
+   - When a torrent upload succeeds, mark **all** matching `scrape_torrent` tasks for that `info_hash` as `"completed"`.
 
 ```mermaid
 sequenceDiagram
     participant Client as API Client / GET /torrents/{hash}
     participant TC as TorrentController (existing)
-    participant TOR as TorrentMetadataRepository (existing)
     participant TR as TaskRepository (existing)
     Client->>TC: GET /torrents/{hash}
-    TC->>TOR: get_or_create(hash)
-    TOR-->>TC: TorrentMetadata (scrape_completed_at)
-    alt scrape_completed_at is not None or active task exists
-        Note over TC: Do NOT create new scrape_torrent task
-    else No active task and scrape_completed_at is None
+    TC->>TR: find_by_info_hash(hash)
+    TR-->>TC: existing_tasks
+    alt Any scrape_torrent task exists (completed, pending, claimed, scraping, or failed within cooldown)
+        Note over TC: Do NOT create new task (or reset failed task if cooldown expired)
+    else Zero scrape_torrent tasks exist
         TC->>TR: save(TaskDocument(status="pending"))
     end
 ```
@@ -41,16 +39,16 @@ sequenceDiagram
 
 | Front | What changes |
 | --- | --- |
-| domain | `TorrentMetadata` model (`torrent_stats/db/models.py`) with `scrape_completed_at` |
-| stored data | `TorrentMetadata` documents gain `scrape_completed_at` field |
-| readers | `TorrentController` (existing) and `TorrentUploadController` (existing) |
+| domain | Task existence check and failure reset logic in `TorrentController` (`torrent_stats/controllers/torrents.py`) |
+| stored data | None (no new fields on `TorrentMetadata`) |
+| readers | `TorrentController` (`torrent_stats/controllers/torrents.py`) |
 
 ```mermaid
 erDiagram
-    TorrentMetadata ||--o{ TaskDocument : "guards re-creation via scrape_completed_at"
+    TaskRepository ||--o{ TaskDocument : "queries and resets existing tasks by info_hash"
 ```
 
-New: `scrape_completed_at` field on `TorrentMetadata`, updated task guard logic in `TorrentController` and `TorrentUploadController`. One-way constraints: none.
+New: task existence check and failure reset logic in `TorrentController` and completion marking in `TorrentUploadController`. One-way constraints: none.
 
 ## Surface
 
@@ -60,40 +58,40 @@ None - consumed internally by API controllers and remote workers.
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
-| Persistent `scrape_completed_at` timestamp on `TorrentMetadata` | Field on `TorrentMetadata` model preventing task re-creation | Relying purely on transient task document existence in CouchDB (rejected: leads to infinite re-scraping when tasks are cleaned up/deleted). |
+| Strict task existence check across all statuses in `TorrentController` | Checking if any task exists for info_hash and resetting failed tasks | Using proxy fields on `TorrentMetadata` like `scrape_completed_at` or `storage_params` (rejected per user feedback). |
 
 - Nothing else in this change is hard to reverse
 
 ## Criteria
 
-### S1: Persistent Completion State & Guarded Task Re-Creation (P1)
+### S1: Strict Task Existence & Failure Reset (P1)
 
-As a system operator, I want completed torrent scrapes to be permanently recorded on torrent metadata so that tasks are never infinitely re-created.
+As a system operator, I want the system to prevent duplicate task creation by checking task existence across all statuses and resetting failed tasks in place.
 
 **Acceptance Criteria**
 
-1. WHEN a torrent is successfully uploaded via `POST /worker/torrents` THEN the system SHALL set `torrent.scrape_completed_at` to the current timestamp and mark **all** `scrape_torrent` tasks for that `info_hash` as `"completed"`.
-2. WHEN `GET /torrents/{hash}` is called and `torrent.scrape_completed_at` is not `None` THEN the system SHALL **not** create a new `scrape_torrent` task, even if no active task documents exist in the task repository.
-3. WHEN a torrent has never been scraped (`scrape_completed_at` is `None` and no active/failed task exists outside cooldown) THEN `GET /torrents/{hash}` SHALL create a new `scrape_torrent` task with status `"pending"`.
+1. WHEN `GET /torrents/{hash}` is called and at least one `scrape_torrent` task exists for that `info_hash` (with status `completed`, `pending`, `claimed`, or `scraping`) THEN the system SHALL **not** create a new `scrape_torrent` task.
+2. WHEN `GET /torrents/{hash}` is called and all existing `scrape_torrent` tasks are `failed` with expired failure cooldown THEN the system SHALL reset the existing failed task to `pending` rather than creating a new task document.
+3. WHEN `POST /worker/torrents` successfully uploads a torrent THEN the system SHALL mark **all** matching `scrape_torrent` tasks for that `info_hash` as `"completed"`.
 
 ## Out of scope
 
 | Excluded | Why |
 | --- | --- |
-| Automatic bulk migration of old torrent documents | Existing torrents without `scrape_completed_at` will naturally evaluate and set it upon next detail fetch or upload. |
+| External schema changes | Avoids adding proxy fields to `TorrentMetadata`. |
 
 ## Assumptions
 
 | Assumption | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
-| Field name on `TorrentMetadata` | `scrape_completed_at` | Clean, descriptive datetime field following project conventions (`last_hit_at`, `updated_at`, etc.) | y |
+| Resetting failed tasks | Reset existing failed task in place on cooldown expiration | Prevents creating duplicate task IDs and maintains clean task history | y |
 
 **Open questions:** none - all resolved or logged above.
 
 ## Differences from the source
 
-None - resolves infinite task re-creation and duplicate task proliferation robustly.
+None - strictly implements existence-based deduplication and in-place reset.
 
 ## Sources
 
-- Production logs & investigation - binding - eliminates infinite task re-creation loop and handles duplicate task completion.
+- User feedback - binding - implement task deduplication via task existence and reset instead of storage_params or scrape_completed_at.
