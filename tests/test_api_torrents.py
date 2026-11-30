@@ -377,9 +377,12 @@ def test_torrent_controller_scrape_completed_guard():
     mock_storage = __import__("unittest.mock").mock.MagicMock()
 
     mock_hit_counter.record_hit.return_value = (1, datetime.now(UTC))
-    meta = TorrentMetadata(info_hash=VALID_HASH, scrape_completed_at=datetime.now(UTC))
+    meta = TorrentMetadata(info_hash=VALID_HASH)
     mock_repo.get_or_create.return_value = (meta, False)
-    mock_task_repo.find_by_info_hash.return_value = []
+    completed_task = TaskDocument(
+        info_hash=VALID_HASH, task_type="scrape_torrent", status="completed"
+    )
+    mock_task_repo.find_by_info_hash.return_value = [completed_task]
 
     app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo

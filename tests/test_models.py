@@ -1,5 +1,3 @@
-from datetime import UTC, datetime
-
 from torrent_stats.db.models import (
     TorrentFile,
     TorrentMetadata,
@@ -19,14 +17,6 @@ def test_torrent_metadata_model():
     assert len(meta.files) == 1
     dump = meta.model_dump(by_alias=True)
     assert dump["_id"] == "abcdef123456"
-
-
-def test_torrent_metadata_scrape_completed_at():
-    meta = TorrentMetadata(info_hash="abcdef123456")
-    assert meta.scrape_completed_at is None
-    now = datetime.now(UTC)
-    meta.scrape_completed_at = now
-    assert meta.scrape_completed_at == now
 
 
 def test_worker_key_model():

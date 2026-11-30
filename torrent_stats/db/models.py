@@ -90,7 +90,6 @@ class TorrentMetadata(BaseModel):
     files: list[TorrentFile] | None = None
     tasks: list[TaskItem] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    scrape_completed_at: datetime | None = None
 
     @model_validator(mode="after")
     def set_id(self) -> TorrentMetadata:

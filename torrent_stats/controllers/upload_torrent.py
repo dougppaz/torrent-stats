@@ -76,7 +76,6 @@ class TorrentUploadController:
         torrent.storage_params = final_params
         if parsed_files:
             torrent.files = parsed_files
-        torrent.scrape_completed_at = now
 
         self.torrent_repo.save(torrent)
 
