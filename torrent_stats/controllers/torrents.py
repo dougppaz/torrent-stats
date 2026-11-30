@@ -57,7 +57,10 @@ class TorrentController:
             ),
             None,
         )
-        if not active_scrape_torrent and torrent.scrape_completed_at is None:
+        has_been_scraped = torrent.scrape_completed_at is not None or bool(
+            torrent.storage_params
+        )
+        if not active_scrape_torrent and not has_been_scraped:
             latest_scrape_torrent = next(
                 (t for t in existing_tasks if t.task_type == "scrape_torrent"), None
             )
