@@ -1,20 +1,20 @@
 # infinite-task-recreation proofs
 
-**HEAD**: bccb7a6
+**HEAD**: 89ae420
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 4 pass, 0 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
-| C1 | `poetry run pytest tests/test_models.py -k test_torrent_metadata_scrape_completed_at --no-cov` | pass |
+| C1 | `poetry run pytest tests/test_models.py -k test_torrent_metadata_model --no-cov` | pass |
 | C2 | `poetry run pytest tests/test_api_torrents.py -k test_torrent_controller_scrape_completed_guard --no-cov` | pass |
 | C3 | `poetry run pytest tests/test_api_worker.py -k test_torrent_upload_completes_all_duplicate_tasks --no-cov` | pass |
 | Build | `poetry run ruff check torrent_stats/ tests/ && poetry run ruff format --check torrent_stats/ tests/ && poetry ` | pass |
 
 ## Output
 
-`poetry run pytest tests/test_models.py -k test_torrent_metadata_scrape_completed_at --no-cov` - exit 0
+`poetry run pytest tests/test_models.py -k test_torrent_metadata_model --no-cov` - exit 0
 
 ```
 ============================= test session starts ==============================
@@ -23,11 +23,11 @@ rootdir: /Users/douglas.paz/dev/torrent-stats
 configfile: pyproject.toml
 plugins: cov-7.1.0, platformdirs-4.14.9, anyio-4.16.0, asyncio-1.5.0
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
-collected 4 items / 3 deselected / 1 selected
+collected 3 items / 2 deselected / 1 selected
 
 tests/test_models.py .                                                   [100%]
 
-======================= 1 passed, 3 deselected in 0.01s ========================
+======================= 1 passed, 2 deselected in 0.01s ========================
 /Users/douglas.paz/Library/Caches/pypoetry/virtualenvs/torrent-stats-4ItYZT-F-py3.15/lib/python3.15/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
@@ -47,7 +47,7 @@ tests/test_api_torrents.py .                                             [100%]
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================== 1 passed, 9 deselected, 1 warning in 0.04s ==================
+================== 1 passed, 9 deselected, 1 warning in 0.05s ==================
 /Users/douglas.paz/Library/Caches/pypoetry/virtualenvs/torrent-stats-4ItYZT-F-py3.15/lib/python3.15/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
 The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
 
