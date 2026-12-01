@@ -1,0 +1,28 @@
+# Production Diagnostic Commands (Auxiliary Text File)
+
+Run these commands in production to inspect the CouchDB document state for the affected torrent:
+
+1. **Check if TorrentMetadata document has `storage_params` or `scrape_completed_at`**:
+   ```bash
+   docker exec -it <api_container_name> python3 -c '
+   from torrent_stats.db.client import CouchDBClient
+   from torrent_stats.settings import couchdb_settings
+   client = CouchDBClient(db_name=couchdb_settings.couchdb_db_name)
+   doc = client.get_doc("0d323a3e19362269f3c759400a224ba94b68de8c")
+   print("TorrentMetadata doc:", doc)
+   '
+   ```
+
+2. **Check all tasks associated with this info_hash in the tasks database**:
+   ```bash
+   docker exec -it <api_container_name> python3 -c '
+   from torrent_stats.db.client import CouchDBClient
+   from torrent_stats.settings import couchdb_settings
+   client = CouchDBClient(db_name=couchdb_settings.couchdb_tasks_db_name)
+   db = client.get_db()
+   for doc_id in db:
+       doc = db.get(doc_id)
+       if doc and doc.get("info_hash") == "0d323a3e19362269f3c759400a224ba94b68de8c":
+           print(f"Task ID: {doc.get(\"_id\")} | Type: {doc.get(\"task_type\")} | Status: {doc.get(\"status\")}")
+   '
+   ```

@@ -47,38 +47,44 @@ class TorrentController:
         now = datetime.now(UTC)
         existing_tasks = self.task_repository.find_by_info_hash(hash)
 
-        # Scrape torrent task management and renewal
-        active_scrape_torrent = next(
-            (
-                t
-                for t in existing_tasks
-                if t.task_type == "scrape_torrent"
-                and t.status in ("pending", "claimed", "scraping")
-            ),
-            None,
-        )
-        if not active_scrape_torrent:
-            latest_scrape_torrent = next(
-                (t for t in existing_tasks if t.task_type == "scrape_torrent"), None
-            )
-            should_create_torrent = False
-            if not latest_scrape_torrent or (
-                latest_scrape_torrent.status == "failed"
-                and latest_scrape_torrent.last_attempt_at
-                and (now - latest_scrape_torrent.last_attempt_at).total_seconds()
-                >= worker_settings.worker_scrape_torrent_failure_cooldown_seconds
-            ):
-                should_create_torrent = True
+        # Scrape torrent task management and renewal via task existence and failure reset
+        scrape_torrent_tasks = [
+            t for t in existing_tasks if t.task_type == "scrape_torrent"
+        ]
+        has_scrape_torrent = len(scrape_torrent_tasks) > 0
 
-            if should_create_torrent:
-                self.task_repository.save(
-                    TaskDocument(
-                        info_hash=hash,
-                        task_type="scrape_torrent",
-                        status="pending",
-                        created_at=current_request_timestamp,
-                    )
+        if not has_scrape_torrent:
+            self.task_repository.save(
+                TaskDocument(
+                    info_hash=hash,
+                    task_type="scrape_torrent",
+                    status="pending",
+                    created_at=current_request_timestamp,
                 )
+            )
+        else:
+            non_failed = any(
+                t.status in ("pending", "claimed", "scraping", "completed")
+                for t in scrape_torrent_tasks
+            )
+            if not non_failed:
+                latest_failed = max(
+                    scrape_torrent_tasks,
+                    key=lambda x: (
+                        x.created_at
+                        if x.created_at
+                        else datetime.min.replace(tzinfo=UTC)
+                    ),
+                )
+                if (
+                    latest_failed.last_attempt_at
+                    and (now - latest_failed.last_attempt_at).total_seconds()
+                    >= worker_settings.worker_scrape_torrent_failure_cooldown_seconds
+                ):
+                    latest_failed.status = "pending"
+                    latest_failed.error_message = None
+                    latest_failed.updated_at = now
+                    self.task_repository.save(latest_failed)
 
         combined_trackers = set(trackers_settings.default_trackers)
         if trackers is not None:
