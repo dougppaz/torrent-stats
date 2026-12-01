@@ -33,11 +33,14 @@ def cli_main() -> int:
     delete_parser = workers_subparsers.add_parser("delete", help="Delete a worker key")
     delete_parser.add_argument("id", help="Worker key ID or hash")
 
-    args = parser.parse_args()
-    client = CouchDBClient(db_name=couchdb_settings.couchdb_db_name)
-    repo = WorkerKeyRepository(client=client)
+    tasks_parser = subparsers.add_parser("tasks", help="Manage task queue")
+    tasks_subparsers = tasks_parser.add_subparsers(dest="action", required=True)
+    tasks_subparsers.add_parser("clear", help="Clear all tasks from the queue")
 
+    args = parser.parse_args()
     if args.group == "workers":
+        client = CouchDBClient(db_name=couchdb_settings.couchdb_db_name)
+        repo = WorkerKeyRepository(client=client)
         if args.action == "create":
             raw_key = secrets.token_hex(32)
             wk = repo.save_key(raw_key, description=args.description)
@@ -69,5 +72,17 @@ def cli_main() -> int:
             else:
                 print(f"Error: Worker key {doc_id} not found.", file=sys.stderr)
                 return 1
+
+    if args.group == "tasks" and args.action == "clear":
+        client = CouchDBClient(db_name=couchdb_settings.couchdb_tasks_db_name)
+        db = client.get_db()
+        docs = [db.get(doc_id) for doc_id in db if not doc_id.startswith("_")]
+        count = 0
+        for doc in docs:
+            if doc:
+                db.delete(doc)
+                count += 1
+        print(f"Task queue cleared successfully. {count} task(s) deleted.")
+        return 0
 
     return 0
