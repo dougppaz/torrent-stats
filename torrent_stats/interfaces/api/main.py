@@ -16,7 +16,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-app = FastAPI(title=app_settings.app_name, version="1.4.0-rc5")
+app = FastAPI(title=app_settings.app_name, version="1.4.0-rc6")
 Instrumentator().instrument(app).expose(app)
 
 db_client = CouchDBClient()
