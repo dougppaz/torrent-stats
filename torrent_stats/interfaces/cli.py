@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import secrets
 import sys
 
@@ -9,11 +10,19 @@ from torrent_stats.db.models import WorkerKey
 from torrent_stats.db.repository import WorkerKeyRepository
 from torrent_stats.settings import couchdb_settings
 
+logger = logging.getLogger("torrent_stats.cli")
+
 
 def cli_main() -> int:
     parser = argparse.ArgumentParser(
         prog="python -m torrent_stats",
         description="Torrent Stats CLI",
+    )
+    parser.add_argument(
+        "--log-level",
+        "-l",
+        default="INFO",
+        help="Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)",
     )
     subparsers = parser.add_subparsers(dest="group", required=True)
 
@@ -38,6 +47,12 @@ def cli_main() -> int:
     tasks_subparsers.add_parser("clear", help="Clear all tasks from the queue")
 
     args = parser.parse_args()
+    log_level_str = getattr(args, "log_level", "INFO").upper()
+    numeric_level = getattr(logging, log_level_str, logging.INFO)
+    logging.basicConfig(
+        level=numeric_level,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
     if args.group == "workers":
         client = CouchDBClient(db_name=couchdb_settings.couchdb_db_name)
         repo = WorkerKeyRepository(client=client)
@@ -80,8 +95,13 @@ def cli_main() -> int:
         count = 0
         for doc in docs:
             if doc:
+                doc_id = doc.get("_id", "unknown")
                 db.delete(doc)
                 count += 1
+                logger.debug("Deleted task %s", doc_id)
+                if count % 100 == 0:
+                    logger.info("Deleted %d tasks...", count)
+        logger.info("Task queue cleared successfully. Total %d task(s) deleted.", count)
         print(f"Task queue cleared successfully. {count} task(s) deleted.")
         return 0
 
