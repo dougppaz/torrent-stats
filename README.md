@@ -143,3 +143,14 @@ The remote worker can be configured using environment variables or command-line 
 | `TORRENT_STATS_CLAIM_INTERVAL` | `--claim-interval` / `-i` | `30s` | Polling interval for claiming tasks |
 | `TORRENT_STATS_SCRAPE_TIMEOUT` | `--scrape-timeout` | `4m` | Timeout for scraping torrent metadata from DHT/trackers |
 | `TORRENT_STATS_HTTP_TIMEOUT` | `--http-timeout` | `120s` | HTTP client timeout for API requests (e.g. task claims and updates) |
+
+### Command-Line Interface (CLI)
+
+The application provides a built-in CLI utility (`python -m torrent_stats`) for administrative and maintenance operations:
+
+| Command | Arguments | Description |
+| --- | --- | --- |
+| `python -m torrent_stats workers create` | `--description "<text>"` *(optional)* | Generates and registers a new secure worker authentication key (displays the raw key once). |
+| `python -m torrent_stats workers list` | None | Lists all registered worker keys with their IDs, creation timestamps, and descriptions. |
+| `python -m torrent_stats workers delete` | `<id>` | Revokes and deletes a worker key by its ID or hash. |
+| `python -m torrent_stats tasks clear` | None | Purges and deletes all task documents from the task queue database (`torrent_stats_tasks`). |

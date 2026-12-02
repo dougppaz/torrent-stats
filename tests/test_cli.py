@@ -97,7 +97,7 @@ def test_cli_workers_delete_not_found(mock_repo_cls, capsys):
 
     assert code == 1
     captured = capsys.readouterr()
-    assert "not found" in captured.err
+    assert "not found" in captured.out
 
 
 def test_cli_no_args():
@@ -107,3 +107,56 @@ def test_cli_no_args():
             cli_main()
         except SystemExit as e:
             assert e.code != 0
+
+
+@patch("torrent_stats.interfaces.cli.CouchDBClient")
+def test_cli_tasks_clear(mock_client_cls, capsys):
+    mock_client = MagicMock()
+    mock_client_cls.return_value = mock_client
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.__iter__.return_value = ["task-1", "task-2"]
+    mock_db.get.side_effect = lambda doc_id: {"_id": doc_id}
+
+    test_args = ["torrent_stats", "tasks", "clear"]
+    with patch("sys.argv", test_args):
+        code = cli_main()
+
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Total 2 task(s) deleted." in captured.out
+
+
+@patch("torrent_stats.interfaces.cli.CouchDBClient")
+def test_cli_tasks_clear_empty(mock_client_cls, capsys):
+    mock_client = MagicMock()
+    mock_client_cls.return_value = mock_client
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.__iter__.return_value = []
+
+    test_args = ["torrent_stats", "tasks", "clear"]
+    with patch("sys.argv", test_args):
+        code = cli_main()
+
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Total 0 task(s) deleted." in captured.out
+
+
+@patch("torrent_stats.interfaces.cli.CouchDBClient")
+def test_cli_tasks_clear_with_log_level(mock_client_cls, capsys):
+    mock_client = MagicMock()
+    mock_client_cls.return_value = mock_client
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.__iter__.return_value = [f"task-{i}" for i in range(101)]
+    mock_db.get.side_effect = lambda doc_id: {"_id": doc_id}
+
+    test_args = ["torrent_stats", "--log-level", "DEBUG", "tasks", "clear"]
+    with patch("sys.argv", test_args):
+        code = cli_main()
+
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Total 101 task(s) deleted." in captured.out
