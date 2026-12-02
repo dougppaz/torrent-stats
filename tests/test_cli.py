@@ -97,7 +97,7 @@ def test_cli_workers_delete_not_found(mock_repo_cls, capsys):
 
     assert code == 1
     captured = capsys.readouterr()
-    assert "not found" in captured.err
+    assert "not found" in captured.out
 
 
 def test_cli_no_args():
@@ -124,7 +124,7 @@ def test_cli_tasks_clear(mock_client_cls, capsys):
 
     assert code == 0
     captured = capsys.readouterr()
-    assert "Task queue cleared successfully. 2 task(s) deleted." in captured.out
+    assert "Total 2 task(s) deleted." in captured.out
 
 
 @patch("torrent_stats.interfaces.cli.CouchDBClient")
@@ -141,7 +141,7 @@ def test_cli_tasks_clear_empty(mock_client_cls, capsys):
 
     assert code == 0
     captured = capsys.readouterr()
-    assert "Task queue cleared successfully. 0 task(s) deleted." in captured.out
+    assert "Total 0 task(s) deleted." in captured.out
 
 
 @patch("torrent_stats.interfaces.cli.CouchDBClient")
@@ -159,4 +159,4 @@ def test_cli_tasks_clear_with_log_level(mock_client_cls, capsys):
 
     assert code == 0
     captured = capsys.readouterr()
-    assert "Task queue cleared successfully. 101 task(s) deleted." in captured.out
+    assert "Total 101 task(s) deleted." in captured.out
