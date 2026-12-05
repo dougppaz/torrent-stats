@@ -44,6 +44,24 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: plan.md Landing note in .specs/features/couchdb-mango-indexes (specs)
 - last seen: 2026-12-05T16:24:32Z
 
+### L-006 - Assert every key=value field a log criterion names, not a subset of them
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `logging` · harmful: 0
+- features: reconciliation-logging
+- evidence: verification.md C7 (logging)
+- last seen: 2026-12-05T17:50:44Z
+
+### L-007 - Prove each branch that carries a different field, not only the branch beside it
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `logging` · harmful: 0
+- features: reconciliation-logging
+- evidence: verification.md C7, Coverage expired recreate task_type (logging)
+- last seen: 2026-12-05T17:50:44Z
+
+### L-008 - Prove a failure path where state is already half-written, not only before any work
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `logging` · harmful: 0
+- features: reconciliation-logging
+- evidence: verification.md C5 (logging)
+- last seen: 2026-12-05T17:50:44Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.
