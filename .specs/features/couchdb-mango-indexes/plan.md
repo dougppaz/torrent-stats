@@ -62,7 +62,7 @@ None - nothing consumed outside: no route, schema, CLI or worker contract change
 | Mango index definitions per database | `torrent_trackers_stats`: ddoc `index_trackers`, name `by_info_hash_and_tracker_url`, fields `["info_hash", "tracker_url"]`; `torrent_stats_tasks`: ddoc `index_tasks`, name `by_info_hash`, fields `["info_hash"]`; `torrent_stats`: ddoc `index_worker_keys`, name `by_key_hash`, fields `["key_hash"]` | Plain views (map/reduce design docs) for these selectors; rejected because the code path is `_find`/selector and Mango indexes are picked by the planner without touching a call site |
 | Mango index for prefix selectors (found mid-build) | `torrent_trackers_stats`: ddoc `index_trackers`, name `by_info_hash`, fields `["info_hash"]` | Relying on the composite `["info_hash", "tracker_url"]` for prefix-only selectors; rejected because the couchdb 3.5 planner does not serve a single-field selector from a compound index (live `_find` kept answering the missing-index warning until a single-field index existed) |
 
-- Nothing else in this change is hard to reverse: each index is one metadata document and one `DELETE <_design>/<ddoc>/json/<name>` removes it.
+- Nothing else in this change is hard to reverse: each index is one metadata document and one `DELETE /<db>/_index/<ddoc>/json/<name>` removes it.
 
 ## Criteria
 
@@ -91,7 +91,7 @@ Repositories ensure their Mango indexes idempotently, and CouchDB serves the sel
 
 | Assumption | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
-| Index names and ddocs | `index_trackers/by_info_hash_and_tracker_url`, `index_tasks/by_info_hash`, `index_worker_keys/by_key_hash` (composite on trackers covers `find_by_info_hash` via prefix) | One composite index cheaper on writes than two overlapping; names are the builder's inside the shape above | y - user delegated |
+| Index names and ddocs | `index_trackers/by_info_hash_and_tracker_url`, `index_tasks/by_info_hash`, `index_worker_keys/by_key_hash` | The couchdb 3.5 planner does not serve a prefix selector from a composite index (live `_find` warning until `index_trackers/by_info_hash` existed), so the trackers bank ensures the prefix index beside the composite, per the mid-build `Landing` row | y - user delegated |
 | Where ensure runs | Each repository's `__init__`, listing `_index` before each create (same per-request cadence as today's `ensure_view_exists`) | Keeps tests working without live CouchDB and mirrors the existing pattern | y - user delegated |
 
 **Open questions:** none - all resolved or logged above.

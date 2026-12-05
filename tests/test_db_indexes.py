@@ -73,6 +73,7 @@ def test_ensure_json_index_skips_when_already_listed():
             {
                 "name": "by_info_hash",
                 "ddoc": "_design/index_tasks",
+                "type": "json",
                 "def": {"fields": [{"info_hash": "asc"}]},
             }
         ]
@@ -81,6 +82,28 @@ def test_ensure_json_index_skips_when_already_listed():
     client.ensure_json_index("index_tasks", "by_info_hash", ["info_hash"])
 
     idx.__setitem__.assert_not_called()
+    idx.__delitem__.assert_not_called()
+
+
+def test_ensure_json_index_recreates_when_definition_differs():
+    client, _, idx = _client_with_mock_db()
+    idx.__iter__.return_value = iter(
+        [
+            {
+                "name": "by_info_hash",
+                "ddoc": "_design/index_tasks",
+                "type": "json",
+                "def": {"fields": [{"other": "asc"}]},
+            }
+        ]
+    )
+
+    client.ensure_json_index("index_tasks", "by_info_hash", ["info_hash"])
+
+    assert idx.__delitem__.call_args_list == [call(("index_tasks", "by_info_hash"))]
+    assert idx.__setitem__.call_args_list == [
+        call(("index_tasks", "by_info_hash"), ["info_hash"])
+    ]
 
 
 def test_ensure_json_index_recreates_when_ddoc_differs():
@@ -105,7 +128,9 @@ def test_ensure_json_index_swallows_failure(caplog):
     with caplog.at_level(logging.DEBUG):
         client.ensure_json_index("index_tasks", "by_info_hash", ["info_hash"])
     assert any(
-        "Failed to ensure Mango index" in record.message for record in caplog.records
+        "Failed to ensure Mango index" in record.message
+        and record.levelno == logging.DEBUG
+        for record in caplog.records
     )
 
     # Failure point 2: the index create POST fails
@@ -115,5 +140,7 @@ def test_ensure_json_index_swallows_failure(caplog):
     with caplog.at_level(logging.DEBUG):
         client.ensure_json_index("index_tasks", "by_info_hash", ["info_hash"])
     assert any(
-        "Failed to ensure Mango index" in record.message for record in caplog.records
+        "Failed to ensure Mango index" in record.message
+        and record.levelno == logging.DEBUG
+        for record in caplog.records
     )

@@ -91,8 +91,7 @@ def main() -> int:
             body = json.load(response)
         if "warning" in body:
             print(
-                f"FAIL {db_name}: _find still runs without an index: "
-                f"{body['warning']}"
+                f"FAIL {db_name}: _find still runs without an index: {body['warning']}"
             )
             return 1
         print(f"OK {db_name}: {ddoc}/{name} used by _find (no warning)")

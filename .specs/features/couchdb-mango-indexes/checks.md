@@ -20,8 +20,9 @@ Proof: run db | tests/test_db_indexes.py::test_task_repository_ensures_selected_
 **C3** - `WorkerKeyRepository` instantiation ensures `by_key_hash` on `["key_hash"]` (AC 3)
 Proof: run db | tests/test_db_indexes.py::test_worker_key_repository_ensures_selected_indexes PASSED
 
-**C4** - When the database already lists the index under the expected ddoc, `ensure_json_index` does not POST `_index` again; when the ddoc differs, it recreates (AC 4)
+**C4** - When the database already lists the index under the expected ddoc with the requested fields, `ensure_json_index` does not POST or DELETE anything; when the definition differs (fields or ddoc), it deletes and recreates (AC 4)
 Proof: run db | tests/test_db_indexes.py::test_ensure_json_index_skips_when_already_listed PASSED
+Proof: run db | tests/test_db_indexes.py::test_ensure_json_index_recreates_when_definition_differs PASSED
 
 **C5** - A failing `_index` listing or create does not break the call: `ensure_json_index` swallows and logs at debug (AC 5)
 Proof: run db | tests/test_db_indexes.py::test_ensure_json_index_swallows_failure PASSED
@@ -36,6 +37,7 @@ Proof: `poetry run python scripts/check_indexes.py`
 | repos that ensure indexes (3) | `TrackerStatsRepository` C1 · `TaskRepository` C2 · `WorkerKeyRepository` C3 | - |
 | index definitions ensured (4) | trackers `by_info_hash` C1 · trackers `by_info_hash_and_tracker_url` C1 · tasks `by_info_hash` C2 · worker keys `by_key_hash` C3 | - |
 | idempotency, AC 4 (3 banks) | trackers C1 + C4 · tasks C2 + C4 · worker keys C3 + C4 | - |
+| definition drift, C4 follow-up (2) | wrong fields -> delete + recreate C4 · same fields, other ddoc -> recreate C4 | - |
 | live banks, AC 6 (4) | `torrent_trackers_stats/by_info_hash` C6 · `torrent_trackers_stats/by_info_hash_and_tracker_url` C6 · `torrent_stats_tasks/by_info_hash` C6 · `torrent_stats/by_key_hash` C6 | - |
 | failure swallow, AC 5 (2 failure points) | `_index` listing C5 · index create POST C5 | - |
 
@@ -43,7 +45,7 @@ Proof: `poetry run python scripts/check_indexes.py`
 
 - validation: n/a - ddoc/index names and fields are internal constants, not user input
 - failure modes: C5 - ensure failures are swallowed and logged at debug, mirroring `ensure_view_exists`
-- idempotency: C4 - an index already listed skips the create POST entirely
+- idempotency: C4 - an exact listing skips both the create POST and the delete; a mismatched definition is deleted and recreated once, then skips on every future init
 - authorization: existing - `_index` writes use the same configured admin URL every other client write uses; no new route or caller
 - concurrency: existing - CouchDB rejects or no-ops duplicate `_index` POSTs for an identical ddoc and name, so concurrent repository inits converge on one index
 - data lifecycle: C4, C6 - index metadata persists in the database and is re-detected from the `_index` listing on every init, creating no churn

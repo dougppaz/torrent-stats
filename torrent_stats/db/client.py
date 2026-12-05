@@ -9,6 +9,20 @@ from torrent_stats.settings import couchdb_settings
 logger = logging.getLogger("torrent_stats.db")
 
 
+def _fields_match(listed: Any, expected: list[str]) -> bool:
+    """Compare an ``_index`` def.fields listing against the requested specs."""
+    if not isinstance(listed, list) or len(listed) != len(expected):
+        return False
+    for spec, field_name in zip(listed, expected):
+        if isinstance(spec, dict) and len(spec) == 1:
+            listed_name, direction = next(iter(spec.items()))
+            if str(listed_name) != field_name or str(direction).lower() != "asc":
+                return False
+        elif str(spec) != field_name:
+            return False
+    return True
+
+
 class CouchDBClient:
     def __init__(self, db_name: str | None = None) -> None:
         self.server = couchdb.Server(couchdb_settings.couchdb_url)
@@ -65,9 +79,22 @@ class CouchDBClient:
         """Create a Mango index on ``fields`` when the database lacks it."""
         try:
             db = self.get_db()
-            listings = {entry["name"]: entry for entry in list(db.index())}
-            if listings.get(name, {}).get("ddoc") == f"_design/{ddoc}":
-                return
+            listing = next(
+                (entry for entry in list(db.index()) if entry.get("name") == name),
+                None,
+            )
+            if listing is not None and listing.get("ddoc") == f"_design/{ddoc}":
+                if listing.get("type") == "json" and _fields_match(
+                    listing.get("def", {}).get("fields"), fields
+                ):
+                    return
+                logger.warning(
+                    "Mango index %s in database %s exists with an unexpected "
+                    "definition; recreating it",
+                    name,
+                    self.db_name,
+                )
+                del db.index()[ddoc, name]
             db.index()[ddoc, name] = fields
         except Exception:
             logger.debug("Failed to ensure Mango index %s exists", name, exc_info=True)
