@@ -55,7 +55,7 @@ Proof: run api | tests/test_api_torrents.py::test_get_torrent_tasks_updated_at_p
 ## Handoff
 
 - **Settled mid-build:** none
-- **Dispatched:** Verifier at `de1854e` (no screens sub-agent - no criterion cites a capture) - returned round 1 with 2 findings: F1 `updated_at` precedence unproven, F2 C6 claim broader than its assertion
+- **Dispatched:** Verifier at `de1854e` (no screens sub-agent - no criterion cites a capture) - returned round 1 with 2 findings: F1 `updated_at` precedence unproven, F2 C6 claim broader than its assertion; Verifier round 2 at `a40d348`, narrowed to the appended C7 and the reworded C6 - returned PASS
 - **Boundary:** S1 closed - C1-C7 green at the commit carrying `GET /torrents/{hash}/tasks`
 - **Abandoned:** none
 - **Walked:** n/a - no capture and no screen in this feature
