@@ -113,6 +113,10 @@ class TorrentMetadataRepository(BaseRepository[TorrentMetadata]):
 class WorkerKeyRepository(BaseRepository[WorkerKey]):
     def __init__(self, client: CouchDBClient) -> None:
         super().__init__(WorkerKey, client=client)
+        self.ensure_indexes()
+
+    def ensure_indexes(self) -> None:
+        self.client.ensure_json_index("index_worker_keys", "by_key_hash", ["key_hash"])
 
     def save_key(self, raw_key: str, description: str = "") -> WorkerKey:
         if not description or not description.strip():
@@ -135,6 +139,10 @@ class TaskRepository(BaseRepository[TaskDocument]):
     def __init__(self, client: CouchDBClient) -> None:
         super().__init__(TaskDocument, client=client)
         self.ensure_view_exists()
+        self.ensure_indexes()
+
+    def ensure_indexes(self) -> None:
+        self.client.ensure_json_index("index_tasks", "by_info_hash", ["info_hash"])
 
     def ensure_view_exists(self) -> None:
         try:
@@ -284,6 +292,15 @@ class TaskRepository(BaseRepository[TaskDocument]):
 class TrackerStatsRepository(BaseRepository[TrackerStatDocument]):
     def __init__(self, client: CouchDBClient) -> None:
         super().__init__(TrackerStatDocument, client=client)
+        self.ensure_indexes()
+
+    def ensure_indexes(self) -> None:
+        self.client.ensure_json_index("index_trackers", "by_info_hash", ["info_hash"])
+        self.client.ensure_json_index(
+            "index_trackers",
+            "by_info_hash_and_tracker_url",
+            ["info_hash", "tracker_url"],
+        )
 
     def find_by_info_hash(self, info_hash: str) -> list[TrackerStatDocument]:
         docs = self.client.find_by_selector({"info_hash": info_hash})

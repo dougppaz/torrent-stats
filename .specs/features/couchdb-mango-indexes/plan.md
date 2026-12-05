@@ -60,6 +60,7 @@ None - nothing consumed outside: no route, schema, CLI or worker contract change
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
 | Mango index definitions per database | `torrent_trackers_stats`: ddoc `index_trackers`, name `by_info_hash_and_tracker_url`, fields `["info_hash", "tracker_url"]`; `torrent_stats_tasks`: ddoc `index_tasks`, name `by_info_hash`, fields `["info_hash"]`; `torrent_stats`: ddoc `index_worker_keys`, name `by_key_hash`, fields `["key_hash"]` | Plain views (map/reduce design docs) for these selectors; rejected because the code path is `_find`/selector and Mango indexes are picked by the planner without touching a call site |
+| Mango index for prefix selectors (found mid-build) | `torrent_trackers_stats`: ddoc `index_trackers`, name `by_info_hash`, fields `["info_hash"]` | Relying on the composite `["info_hash", "tracker_url"]` for prefix-only selectors; rejected because the couchdb 3.5 planner does not serve a single-field selector from a compound index (live `_find` kept answering the missing-index warning until a single-field index existed) |
 
 - Nothing else in this change is hard to reverse: each index is one metadata document and one `DELETE <_design>/<ddoc>/json/<name>` removes it.
 

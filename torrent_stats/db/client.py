@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import couchdb
 from torrent_stats.settings import couchdb_settings
+
+logger = logging.getLogger("torrent_stats.db")
 
 
 class CouchDBClient:
@@ -57,3 +60,14 @@ class CouchDBClient:
         db = self.get_db()
         result = db.find({"selector": selector})
         return [dict(doc) for doc in result]
+
+    def ensure_json_index(self, ddoc: str, name: str, fields: list[str]) -> None:
+        """Create a Mango index on ``fields`` when the database lacks it."""
+        try:
+            db = self.get_db()
+            listings = {entry["name"]: entry for entry in list(db.index())}
+            if listings.get(name, {}).get("ddoc") == f"_design/{ddoc}":
+                return
+            db.index()[ddoc, name] = fields
+        except Exception:
+            logger.debug("Failed to ensure Mango index %s exists", name, exc_info=True)
