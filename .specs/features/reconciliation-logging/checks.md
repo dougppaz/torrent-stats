@@ -69,7 +69,7 @@ Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_nothing_bu
 ## Handoff
 
 - **Settled mid-build:** none
-- **Dispatched:** Verifier self-verified - no sub-agent tool in this session, `verify.md` run by the author at `HEAD` after the fix pass
-- **Boundary:** C1-C5 closed at `b0db890`; C6-C8 closed at `aeb0cbc`
+- **Dispatched:** Verifier self-verified (degraded - no sub-agent) at `65a0f8a`, returned with 3 findings
+- **Boundary:** C1-C5 closed at `b0db890`; C6-C8 closed at `aeb0cbc`; findings closed at `5724a35`, `65a0f8a`
 - **Abandoned:** none
 - **Walked:** n/a - no screen
