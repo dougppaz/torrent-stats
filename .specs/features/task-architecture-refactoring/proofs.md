@@ -1,6 +1,6 @@
 # task-architecture-refactoring proofs
 
-**HEAD**: `13c5383`
+**HEAD**: `c5b2e8a`
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 4 pass, 0 fail
@@ -24,13 +24,13 @@
 `poetry run pytest tests/test_task_queue.py -k test_task_queue_dedup_nx --no-cov` - exit 0
 
 ```
-1 passed, 8 deselected in 0.01s
+1 passed, 9 deselected in 0.02s
 ```
 
 `poetry run pytest tests/test_task_queue.py -k test_task_queue_fifo_zpopmin --no-cov` - exit 0
 
 ```
-1 passed, 8 deselected in 0.01s
+1 passed, 9 deselected in 0.01s
 ```
 
 `poetry run pytest tests/test_task_reconciler.py -k test_reconcile_creates_missing_tasks --no-cov` - exit 0
@@ -47,5 +47,5 @@ All checks passed!
 Success: no issues found in 34 source files
 TOTAL                                                1289    112    91%
 Required test coverage of 90% reached. Total coverage: 91.31%
-81 passed, 2 warnings in 0.43s
+82 passed, 1 warning in 0.44s
 ```
