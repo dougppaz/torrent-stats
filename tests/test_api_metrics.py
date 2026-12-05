@@ -183,3 +183,39 @@ def test_metrics_collector_accepts_injected_queue():
 
     families = {f.name: f for f in collector.collect()}
     assert families["reconciliation_queue_size"].samples[0].value == 4
+
+
+@patch("torrent_stats.services.metrics.TorrentMetadataRepository")
+@patch("torrent_stats.services.metrics.TaskRepository")
+def test_metrics_queue_size_exposed_when_repository_raises(
+    mock_task_repo_cls, mock_torrent_repo_cls
+):
+    mock_torrent_repo_cls.return_value.count_torrents.side_effect = Exception(
+        "db error"
+    )
+    mock_task_repo_cls.return_value.count_by_type_and_status.return_value = {}
+
+    with patch("redis.Redis.zcard", return_value=7):
+        response = client.get("/metrics")
+
+    assert response.status_code == 200
+    text = response.text
+    assert "reconciliation_queue_size 7.0" in text
+    assert "torrents_total 0.0" in text
+
+
+@patch("torrent_stats.services.metrics.TorrentMetadataRepository")
+@patch("torrent_stats.services.metrics.TaskRepository")
+def test_metrics_reconciliation_queue_size_help_text(
+    mock_task_repo_cls, mock_torrent_repo_cls
+):
+    mock_torrent_repo_cls.return_value.count_torrents.return_value = 0
+    mock_task_repo_cls.return_value.count_by_type_and_status.return_value = {}
+
+    with patch("redis.Redis.zcard", return_value=2):
+        response = client.get("/metrics")
+
+    assert (
+        "# HELP reconciliation_queue_size Info hashes waiting in the reconciliation queue"
+        in response.text
+    )

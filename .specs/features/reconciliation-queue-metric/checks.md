@@ -6,7 +6,7 @@ Plan: `.specs/features/reconciliation-queue-metric/plan.md`
 
 ## Checks
 
-5 checks in 1 slice · 1 one-way door · 0 open
+6 checks in 1 slice · 1 one-way door · 0 open
 
 ### S1 - `/metrics` exposes the reconciliation queue size
 
@@ -21,16 +21,20 @@ Proof: run tests | tests/test_api_metrics.py::test_metrics_queue_size_survives_z
 
 **C4** - CouchDB failing still exposes the queue size read from Redis and sets `torrents_total` to `0.0` (AC 4)
 Proof: run tests | tests/test_api_metrics.py::test_metrics_queue_size_exposed_when_couchdb_fails PASSED
+Proof: run tests | tests/test_api_metrics.py::test_metrics_queue_size_exposed_when_repository_raises PASSED
 
 **C5** - One `BusinessMetricsCollector` builds one `TaskQueueService` and reuses it across scrapes (AC 5)
 Proof: run tests | tests/test_api_metrics.py::test_metrics_collector_reuses_queue_client PASSED
+
+**C6** - The exposition carries the `Landing` contract verbatim: help text `Info hashes waiting in the reconciliation queue` on `reconciliation_queue_size` (`Landing`)
+Proof: run tests | tests/test_api_metrics.py::test_metrics_reconciliation_queue_size_help_text PASSED
 
 ## Coverage
 
 | Set (size) | Member -> proof | Unproven |
 | --- | --- | --- |
 | gauge value (3) | 3 queued C1 · 0 queued C2 · `ZCARD` raises C3 | - |
-| failure isolation (2) | Redis down C3 · CouchDB down C4 | - |
+| failure isolation (3) | Redis down C3 · CouchDB client down C4 · repository call raises C4 | - |
 | family kept beside the gauge (2) | `torrents_total` C3 · `tasks_total` C3 | - |
 | plan Surface routes (1) | `GET /metrics` C1-C4 | - |
 
