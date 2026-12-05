@@ -1,6 +1,6 @@
 # Task Architecture Refactoring: Redis Sorted Set Queue & Asynchronous Task Reconciliation
 
-**Approved**: pending review of Redis Sorted Set architecture discussion
+**Approved**: 2026-11-29 - user: "revise o plano e crie as tarefas com detalhes"
 
 ## Problem
 
@@ -12,7 +12,7 @@ When this ships, `GET /torrents/{hash}` will be purely read-only (zero synchrono
 
 This builds upon Redis Sorted Sets (`ZADD` with `NX`, `ZPOPMIN`), FastAPI lifespan background tasks, and `TaskRepository` to decouple task creation from HTTP read requests.
 
-1. **Read-Only Torrent Endpoint (`GET /torrents/{infohash}`)**:
+1. **Read-Only Torrent Endpoint (`GET /torrents/{infohash}` exists)**:
    - `TorrentController.get_torrent()` fetches or creates `TorrentMetadata` (with zero CouchDB task writes) and atomically adds the `info_hash` to the Redis Sorted Set task queue using `ZADD` with the `NX` option (ensuring uniqueness and setting score to current timestamp).
 2. **Redis Atomic Sorted Set Queue**:
    - Uses a single Redis Sorted Set (`torrent:queue:zset`).
@@ -24,10 +24,10 @@ This builds upon Redis Sorted Sets (`ZADD` with `NX`, `ZPOPMIN`), FastAPI lifesp
 ```mermaid
 sequenceDiagram
     participant Client as API Client / GET /torrents/{hash}
-    participant TC as TorrentController
+    participant TC as TorrentController (exists)
     participant R as Redis (Sorted Set ZSET)
     participant Worker as API Background Sub-Worker
-    participant TR as TaskRepository
+    participant TR as TaskRepository (exists)
     Client->>TC: GET /torrents/{hash}
     TC->>R: ZADD torrent:queue:zset NX <timestamp> <info_hash>
     TC-->>Client: 200 OK (Instant Response - Zero CouchDB Task Writes)
