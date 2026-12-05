@@ -90,7 +90,8 @@ def test_get_torrent_detail_does_not_query_task_repository():
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    mock_task_repo.find_by_info_hash.assert_not_called()
+    # The task repository is never touched: no read, no write, no delete
+    assert mock_task_repo.mock_calls == []
 
 
 def test_get_torrent_endpoint_existing():
@@ -264,6 +265,59 @@ def test_get_torrent_tasks_lists_all_tasks():
     assert (
         data[1]["error_message"] == "scrape_torrent task execution not yet implemented"
     )
+
+
+def test_get_torrent_tasks_updated_at_precedence():
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo.find_by_info_hash.return_value = [
+        TaskDocument(
+            _id="task-all-three",
+            info_hash=VALID_HASH,
+            task_type="scrape_stats",
+            status="completed",
+            tracker_url="udp://tracker:1337",
+            updated_at=datetime(2026, 11, 7, 3, 0, 0, tzinfo=UTC),
+            tracker_updated_at=datetime(2026, 11, 7, 2, 0, 0, tzinfo=UTC),
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-tracker-only",
+            info_hash=VALID_HASH,
+            task_type="scrape_stats",
+            status="failed",
+            tracker_url="udp://tracker:1337",
+            tracker_updated_at=datetime(2026, 11, 7, 2, 0, 0, tzinfo=UTC),
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-attempt-only",
+            info_hash=VALID_HASH,
+            task_type="scrape_torrent",
+            status="failed",
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-no-timestamps",
+            info_hash=VALID_HASH,
+            task_type="scrape_torrent",
+            status="pending",
+        ),
+    ]
+
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}/tasks")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    # updated_at wins over tracker_updated_at, which wins over last_attempt_at
+    assert data[0]["updated_at"] == "2026-11-07T03:00:00Z"
+    assert data[1]["updated_at"] == "2026-11-07T02:00:00Z"
+    assert data[2]["updated_at"] == "2026-11-07T01:00:00Z"
+    assert data[3]["updated_at"] is None
 
 
 def test_get_torrent_tasks_returns_empty_list_when_none():

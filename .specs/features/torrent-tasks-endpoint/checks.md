@@ -25,8 +25,11 @@ Proof: run api | tests/test_api_torrents.py::test_get_torrent_tasks_invalid_info
 **C5** - `GET /torrents/{hash}` answers 422 for an info hash that is not valid (AC 1, Surface status)
 Proof: run api | tests/test_api_torrents.py::test_get_torrent_invalid_info_hash PASSED
 
-**C6** - `GET /torrents/{hash}` no longer reads the task repository, so the metadata path stays one repository read (AC 1, Landing door)
+**C6** - `GET /torrents/{hash}` does not touch the task repository at all - no read, no write, no delete (AC 1, Landing door)
 Proof: run api | tests/test_api_torrents.py::test_get_torrent_detail_does_not_query_task_repository PASSED
+
+**C7** - `GET /torrents/{hash}/tasks` reports `updated_at` as the document's `updated_at`, else its `tracker_updated_at`, else its `last_attempt_at`, else `null` (AC 2, Landed with the new response mapping)
+Proof: run api | tests/test_api_torrents.py::test_get_torrent_tasks_updated_at_precedence PASSED
 
 ## Coverage
 
@@ -35,6 +38,7 @@ Proof: run api | tests/test_api_torrents.py::test_get_torrent_detail_does_not_qu
 | `GET /torrents/{hash}` statuses (2) | 200 C1 · 422 C5 | - |
 | `GET /torrents/{hash}/tasks` statuses (2) | 200 C2, C3 · 422 C4 | - |
 | Landing door - task listing lives outside the detail response (1) | C1, C6 | - |
+| `updated_at` precedence for a task row (4) | all three timestamps C7 · `tracker_updated_at` only C7 · `last_attempt_at` only C7 · none C7 | - |
 
 ## Swept
 
@@ -51,7 +55,7 @@ Proof: run api | tests/test_api_torrents.py::test_get_torrent_detail_does_not_qu
 ## Handoff
 
 - **Settled mid-build:** none
-- **Dispatched:** none yet
-- **Boundary:** S1 closed - C1-C6 green at the commit carrying `GET /torrents/{hash}/tasks`
+- **Dispatched:** Verifier at `de1854e` (no screens sub-agent - no criterion cites a capture) - returned round 1 with 2 findings: F1 `updated_at` precedence unproven, F2 C6 claim broader than its assertion
+- **Boundary:** S1 closed - C1-C7 green at the commit carrying `GET /torrents/{hash}/tasks`
 - **Abandoned:** none
 - **Walked:** n/a - no capture and no screen in this feature
