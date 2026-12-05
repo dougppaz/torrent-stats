@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 9,
+  "next_id": 11,
   "lessons": [
     {
       "id": "L-001",
@@ -148,6 +148,42 @@
       ],
       "created": "2026-12-05T17:50:44Z",
       "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-009",
+      "key": "weak_test::raise the failure where the code calls the repository not where the client is constructed",
+      "text": "Raise the failure where the code calls the repository, not where the client is constructed",
+      "signal": "weak_test",
+      "scope": "metrics",
+      "status": "candidate",
+      "features": [
+        "reconciliation-queue-metric"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C4 (metrics)"
+      ],
+      "created": "2026-12-05T17:54:04Z",
+      "last_seen": "2026-12-05T17:54:04Z"
+    },
+    {
+      "id": "L-010",
+      "key": "ac_gap::map every literal a landing row fixes to a check or the contract ships unproven",
+      "text": "Map every literal a Landing row fixes to a check, or the contract ships unproven",
+      "signal": "ac_gap",
+      "scope": "metrics",
+      "status": "candidate",
+      "features": [
+        "reconciliation-queue-metric"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C6, Landing help text (metrics)"
+      ],
+      "created": "2026-12-05T17:54:04Z",
+      "last_seen": "2026-12-05T17:54:04Z"
     }
   ]
 }

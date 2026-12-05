@@ -62,6 +62,18 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md C5 (logging)
 - last seen: 2026-12-05T17:50:44Z
 
+### L-009 - Raise the failure where the code calls the repository, not where the client is constructed
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `metrics` · harmful: 0
+- features: reconciliation-queue-metric
+- evidence: verification.md C4 (metrics)
+- last seen: 2026-12-05T17:54:04Z
+
+### L-010 - Map every literal a Landing row fixes to a check, or the contract ships unproven
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `metrics` · harmful: 0
+- features: reconciliation-queue-metric
+- evidence: verification.md C6, Landing help text (metrics)
+- last seen: 2026-12-05T17:54:04Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.
