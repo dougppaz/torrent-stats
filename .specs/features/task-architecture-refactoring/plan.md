@@ -1,35 +1,37 @@
-# Task Architecture Refactoring: Redis Queue & Asynchronous Task Reconciliation
+# Task Architecture Refactoring: Redis Sorted Set Queue & Asynchronous Task Reconciliation
 
-**Approved**: pending user review (discussing open questions)
+**Approved**: pending review of Redis Sorted Set architecture discussion
 
 ## Problem
 
 `GET /torrents/{infohash}` currently contains synchronous logic that evaluates and creates `scrape_torrent` and `scrape_stats` tasks directly in CouchDB. This coupling causes high read latency, CouchDB `ResourceConflict` (MVCC revision contention), and race conditions leading to duplicate task generation and infinite re-scraping loops.
 
-When this ships, `GET /torrents/{infohash}` will be purely read-only (zero synchronous task writes), registering requested info hashes into a unique Redis FIFO queue. A background asyncio worker running within the API process will asynchronously consume from the Redis queue and reconcile tasks, eliminating request latency and task duplication.
+When this ships, `GET /torrents/{hash}` will be purely read-only (zero synchronous task writes), registering requested info hashes into a unique Redis Sorted Set queue. An asynchronous background sub-worker running within the FastAPI API lifespan process will consume from the queue in FIFO order and reconcile tasks, eliminating request latency and task duplication.
 
 ## Shape
 
-This builds upon Redis queues, FastAPI lifespan background tasks, and `TaskRepository` to decouple task creation from HTTP read requests.
+This builds upon Redis Sorted Sets (`ZADD` with `NX`, `ZPOPMIN`), FastAPI lifespan background tasks, and `TaskRepository` to decouple task creation from HTTP read requests.
 
 1. **Read-Only Torrent Endpoint (`GET /torrents/{infohash}`)**:
-   - `TorrentController.get_torrent()` fetches or creates `TorrentMetadata` (with zero CouchDB task writes) and pushes the `info_hash` to a Redis task reconciliation queue (ensuring uniqueness so an info hash is not enqueued multiple times while pending).
-2. **Redis Unique FIFO Queue**:
-   - Uses a Redis structure combining a Set for deduplication (`torrent:queue:pending_set`) and a List for FIFO ordering (`torrent:queue:pending_list`), or a Redis Sorted Set.
+   - `TorrentController.get_torrent()` fetches or creates `TorrentMetadata` (with zero CouchDB task writes) and atomically adds the `info_hash` to the Redis Sorted Set task queue using `ZADD` with the `NX` option (ensuring uniqueness and setting score to current timestamp).
+2. **Redis Atomic Sorted Set Queue**:
+   - Uses a single Redis Sorted Set (`torrent:queue:zset`).
+   - **Enqueue (Write)**: `ZADD torrent:queue:zset NX <timestamp> <info_hash>` (Atomic O(log N) uniqueness check + insertion in one command).
+   - **Dequeue (Read/Pop)**: `ZPOPMIN torrent:queue:zset 1` (Atomic O(log N) FIFO pop across competing API worker instances, guaranteeing that a popped item is claimed and executed by exactly one worker with zero race conditions).
 3. **Background API Sub-Worker**:
-   - A FastAPI lifespan background asyncio task continuously polls the Redis FIFO queue, checks if tasks already exist in CouchDB, and creates necessary tasks (`scrape_torrent`, `scrape_stats`) asynchronously.
+   - A FastAPI lifespan background asyncio task continuously polls the Redis Sorted Set queue using `ZPOPMIN`, checks if tasks already exist in CouchDB, and creates necessary tasks (`scrape_torrent`, `scrape_stats`) asynchronously.
 
 ```mermaid
 sequenceDiagram
     participant Client as API Client / GET /torrents/{hash}
     participant TC as TorrentController
-    participant R as Redis (Queue & Dedup Set)
+    participant R as Redis (Sorted Set ZSET)
     participant Worker as API Background Sub-Worker
     participant TR as TaskRepository
     Client->>TC: GET /torrents/{hash}
-    TC->>R: sadd("torrent:queue:pending_set", hash) & lpush("torrent:queue:pending_list", hash)
+    TC->>R: ZADD torrent:queue:zset NX <timestamp> <info_hash>
     TC-->>Client: 200 OK (Instant Response - Zero CouchDB Task Writes)
-    Worker->>R: rpop("torrent:queue:pending_list") & srem(...)
+    Worker->>R: ZPOPMIN torrent:queue:zset 1 (Atomic FIFO Pop)
     Worker->>TR: Check / Create Tasks Asynchronously
 ```
 
@@ -37,16 +39,16 @@ sequenceDiagram
 
 | Front | What changes |
 | --- | --- |
-| domain | New `TaskQueueService` / Redis queue helpers, FastAPI lifespan background sub-worker, removed synchronous task creation from `TorrentController`. |
+| domain | New `TaskQueueService` / Redis Sorted Set helpers, FastAPI lifespan background sub-worker, removed synchronous task creation from `TorrentController`. |
 | stored data | None (Task documents created asynchronously by background worker). |
 | readers | `GET /torrents/{infohash}` (now purely read-only). |
 
 ```mermaid
 erDiagram
-    RedisQueue ||--o{ TaskRepository : "reconciles tasks asynchronously"
+    RedisSortedSet ||--o{ TaskRepository : "reconciles tasks asynchronously"
 ```
 
-New: Redis-backed FIFO queue service, API background worker loop. One-way constraints: none.
+New: Redis Sorted Set queue service (`ZADD NX`, `ZPOPMIN`), API background worker loop. One-way constraints: none.
 
 ## Surface
 
@@ -58,21 +60,22 @@ New: Redis-backed FIFO queue service, API background worker loop. One-way constr
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
-| Asynchronous task reconciliation via Redis FIFO queue | Redis List + Set deduplication consumed by API lifespan background task | Synchronous task creation inside `GET /torrents/{hash}` (rejected: causes high latency, MVCC CouchDB conflicts, and task duplication). |
+| Asynchronous task reconciliation via Redis Sorted Set (`ZADD NX`, `ZPOPMIN`) | Redis Sorted Set queue consumed by API lifespan background task | Synchronous task creation inside `GET /torrents/{hash}` (rejected: causes high latency, MVCC CouchDB conflicts, and task duplication). |
 
 - Nothing else in this change is hard to reverse
 
 ## Criteria
 
-### S1: Asynchronous Task Queue & Reconciliation (P1)
+### S1: Asynchronous Sorted Set Task Queue & Reconciliation (P1)
 
-As a system operator, I want torrent task creation to be decoupled from read requests via a unique Redis FIFO queue processed by an asynchronous background worker.
+As a system operator, I want torrent task creation to be decoupled from read requests via an atomic Redis Sorted Set queue processed by an asynchronous background worker.
 
 **Acceptance Criteria**
 
-1. WHEN `GET /torrents/{hash}` is called THEN the system SHALL return `200 OK` **without performing any synchronous task creation or write operations on CouchDB for tasks**, and enqueue the `info_hash` in Redis.
-2. WHEN an `info_hash` is enqueued multiple times concurrently while pending THEN the Redis deduplication mechanism SHALL ensure it is enqueued exactly once in the FIFO queue.
-3. WHEN the API background sub-worker runs THEN it SHALL consume `info_hash` entries from the Redis FIFO queue in order and reconcile/create missing task documents in CouchDB.
+1. WHEN `GET /torrents/{hash}` is called THEN the system SHALL return `200 OK` **without performing any synchronous task creation or write operations on CouchDB for tasks**, and atomically enqueue the `info_hash` in the Redis Sorted Set using `ZADD` with `NX`.
+2. WHEN an `info_hash` is enqueued multiple times concurrently while pending THEN the Redis Sorted Set deduplication (`NX`) SHALL ensure it is enqueued exactly once with its initial timestamp.
+3. WHEN multiple API instances run background sub-workers THEN `ZPOPMIN` SHALL guarantee that each enqueued `info_hash` is popped and processed by **exactly one** worker instance with zero race conditions or duplicate executions.
+4. WHEN the API background sub-worker runs THEN it SHALL consume `info_hash` entries from the Redis Sorted Set FIFO queue in order and reconcile/create missing task documents in CouchDB.
 
 ## Out of scope
 
@@ -84,17 +87,15 @@ As a system operator, I want torrent task creation to be decoupled from read req
 
 | Assumption | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
-| Redis queue data structure | Redis List (`LPUSH`/`RPOP`) + Set (`SADD`) for uniqueness | Standard, atomic, high-performance FIFO queue with O(1) deduplication | n (open question) |
-| Background worker execution | FastAPI lifespan event loop (`asyncio.create_task`) | Runs natively inside the FastAPI process lifecycle without external daemon overhead | n (open question) |
+| Redis queue data structure | Redis Sorted Set (`ZADD NX` + `ZPOPMIN`) | Atomic single-command uniqueness + FIFO ordering with zero race conditions across distributed workers | y |
+| Background worker execution | FastAPI lifespan event loop (`asyncio.create_task`) | Runs natively inside the FastAPI process lifecycle without external daemon overhead | y |
 
-**Open questions:**
-1. Do you prefer combining a Redis List and Set for deduplication + FIFO, or a Redis Sorted Set (scored by timestamp)?
-2. Should the background sub-worker run inside the FastAPI process lifespan, or as a separate script/worker process? (Recommendation: FastAPI process lifespan for simplicity, or separate script if multiple API replicas scale).
+**Open questions:** none - all questions resolved (Sorted Set chosen, FastAPI lifespan confirmed).
 
 ## Differences from the source
 
-None - strictly implements asynchronous task queuing and reconciliation.
+None - strictly implements asynchronous task queuing via Redis Sorted Set and reconciliation.
 
 ## Sources
 
-- User prompt - binding - remove task creation from `GET /torrents/{hash}`, register infohash uniquely in Redis FIFO queue, and process via API sub-worker.
+- User prompt & discussion - binding - remove task creation from `GET /torrents/{hash}`, use Redis Sorted Set for atomic uniqueness + FIFO (`ZADD NX` and `ZPOPMIN`), and process via FastAPI lifespan background sub-worker.
