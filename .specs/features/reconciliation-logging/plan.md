@@ -1,5 +1,7 @@
 # Reconciliation Logging
 
+**Approved**: 2026-12-05 - user: "ok"
+
 > Build this with **tlc-implement**. Every criterion becomes a check with a proof; nothing under
 > the open questions is settled while building.
 
