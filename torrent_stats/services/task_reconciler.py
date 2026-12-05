@@ -26,9 +26,16 @@ class TaskReconcilerService:
     def reconcile(self, info_hash: str) -> None:
         torrent = self.torrent_repo.find_by_info_hash(info_hash)
         if not torrent:
+            logger.info(
+                "Reconciliation finished info_hash=%s outcome=skipped "
+                "created=0 deleted=0 kept=0",
+                info_hash,
+            )
             return
 
         existing_tasks = self.task_repo.find_by_info_hash(info_hash)
+        created = 0
+        deleted = 0
 
         # 1. Reconcile scrape_torrent task
         scrape_torrent_tasks = [
@@ -40,11 +47,13 @@ class TaskReconcilerService:
                     info_hash=info_hash, task_type="scrape_torrent", status="pending"
                 )
             )
+            created += 1
         elif not any(t.status == "completed" for t in scrape_torrent_tasks):
             expired = [t for t in scrape_torrent_tasks if t.is_expired]
             if expired:
                 for task in expired:
                     self.task_repo.delete(task.id)
+                    deleted += 1
                 self.task_repo.save(
                     TaskDocument(
                         info_hash=info_hash,
@@ -52,6 +61,7 @@ class TaskReconcilerService:
                         status="pending",
                     )
                 )
+                created += 1
 
         # 2. Reconcile scrape_stats tasks for trackers
         tracker_docs = self.tracker_stats_repo.find_by_info_hash(info_hash)
@@ -71,6 +81,7 @@ class TaskReconcilerService:
                         tracker_url=tr_url,
                     )
                 )
+                created += 1
                 continue
 
             # Ensure only one task exists per tracker, prune older ones
@@ -78,11 +89,13 @@ class TaskReconcilerService:
                 stat_tasks.sort(key=lambda x: (x.created_at, x.id), reverse=True)
                 for old_task in stat_tasks[1:]:
                     self.task_repo.delete(old_task.id)
+                    deleted += 1
                 stat_tasks = [stat_tasks[0]]
 
             current_task = stat_tasks[0]
             if current_task.status != "completed" and current_task.is_expired:
                 self.task_repo.delete(current_task.id)
+                deleted += 1
                 self.task_repo.save(
                     TaskDocument(
                         info_hash=info_hash,
@@ -91,3 +104,13 @@ class TaskReconcilerService:
                         tracker_url=tr_url,
                     )
                 )
+                created += 1
+
+        kept = len(existing_tasks) - deleted
+        logger.info(
+            "Reconciliation finished info_hash=%s created=%d deleted=%d kept=%d",
+            info_hash,
+            created,
+            deleted,
+            kept,
+        )
