@@ -230,13 +230,21 @@ def test_get_torrent_read_only_enqueues_task(mock_task_queue):
         ),
     ]
 
+    mock_tracker_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_tracker_repo.find_by_info_hash.return_value = []
+
     app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
     app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
     app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: mock_tracker_repo
+
+    call_order = __import__("unittest.mock").mock.MagicMock()
+    call_order.attach_mock(mock_task_queue.enqueue, "enqueue")
+    call_order.attach_mock(mock_tracker_repo.get_or_create, "get_or_create")
 
     try:
-        response = client.get(f"/torrents/{VALID_HASH}")
+        response = client.get(f"/torrents/{VALID_HASH}?trackers=udp://tracker:1337")
     finally:
         app.dependency_overrides.clear()
 
@@ -246,6 +254,10 @@ def test_get_torrent_read_only_enqueues_task(mock_task_queue):
     mock_task_repo.delete.assert_not_called()
     # The requested info_hash is queued for asynchronous reconciliation
     mock_task_queue.enqueue.assert_called_once_with(VALID_HASH)
+    # Tracker documents are created before the hash is queued, so the reconciler sees them
+    call_names = [call[0] for call in call_order.mock_calls]
+    assert "get_or_create" in call_names
+    assert call_names.index("enqueue") > call_names.index("get_or_create")
     # Existing tasks are still reported by the read model
     data = response.json()
     assert len(data["tasks"]) == 2
