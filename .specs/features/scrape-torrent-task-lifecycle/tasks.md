@@ -133,10 +133,10 @@ T2 -> T3
 Proof: `poetry run pytest tests/test_task_reconciler.py -k test_reconcile_creates_missing_tasks --no-cov`
 
 **C2** - WHEN failed scrape_torrent task cooldown expired THEN reconcile SHALL delete old task and create new pending task (S1, AC 2)
-Proof: `poetry run pytest tests/test_task_reconciler.py -k test_reconcile_deletes_and_recreates_failed_scrape_torrent_after_cooldown --no-cov`
+Proof: `poetry run pytest tests/test_task_reconciler.py -k failed_scrape_torrent --no-cov`
 
 **C3** - WHEN claimed scrape_torrent task lease expired THEN reconcile SHALL delete old task and create new pending task (S1, AC 3)
-Proof: `poetry run pytest tests/test_task_reconciler.py -k test_reconcile_deletes_and_recreates_claimed_scrape_torrent_after_lease_expiry --no-cov`
+Proof: `poetry run pytest tests/test_task_reconciler.py -k claimed_scrape_torrent --no-cov`
 
 **C4** - WHEN completed scrape_torrent task exists THEN reconcile SHALL neither recreate nor delete it (S1, AC 4)
 Proof: `poetry run pytest tests/test_task_reconciler.py -k test_reconcile_preserves_completed_scrape_torrent --no-cov`
