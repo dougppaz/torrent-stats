@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 6,
+  "next_id": 11,
   "lessons": [
     {
       "id": "L-001",
@@ -94,6 +94,96 @@
       ],
       "created": "2026-12-05T16:24:32Z",
       "last_seen": "2026-12-05T16:24:32Z"
+    },
+    {
+      "id": "L-006",
+      "key": "weak_test::assert every key value field a log criterion names not a subset of them",
+      "text": "Assert every key=value field a log criterion names, not a subset of them",
+      "signal": "weak_test",
+      "scope": "logging",
+      "status": "candidate",
+      "features": [
+        "reconciliation-logging"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C7 (logging)"
+      ],
+      "created": "2026-12-05T17:50:44Z",
+      "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-007",
+      "key": "ac_gap::prove each branch that carries a different field not only the branch beside it",
+      "text": "Prove each branch that carries a different field, not only the branch beside it",
+      "signal": "ac_gap",
+      "scope": "logging",
+      "status": "candidate",
+      "features": [
+        "reconciliation-logging"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C7, Coverage expired recreate task_type (logging)"
+      ],
+      "created": "2026-12-05T17:50:44Z",
+      "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-008",
+      "key": "weak_test::prove a failure path where state is already half written not only before any work",
+      "text": "Prove a failure path where state is already half-written, not only before any work",
+      "signal": "weak_test",
+      "scope": "logging",
+      "status": "candidate",
+      "features": [
+        "reconciliation-logging"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C5 (logging)"
+      ],
+      "created": "2026-12-05T17:50:44Z",
+      "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-009",
+      "key": "weak_test::raise the failure where the code calls the repository not where the client is constructed",
+      "text": "Raise the failure where the code calls the repository, not where the client is constructed",
+      "signal": "weak_test",
+      "scope": "metrics",
+      "status": "candidate",
+      "features": [
+        "reconciliation-queue-metric"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C4 (metrics)"
+      ],
+      "created": "2026-12-05T17:54:04Z",
+      "last_seen": "2026-12-05T17:54:04Z"
+    },
+    {
+      "id": "L-010",
+      "key": "ac_gap::map every literal a landing row fixes to a check or the contract ships unproven",
+      "text": "Map every literal a Landing row fixes to a check, or the contract ships unproven",
+      "signal": "ac_gap",
+      "scope": "metrics",
+      "status": "candidate",
+      "features": [
+        "reconciliation-queue-metric"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C6, Landing help text (metrics)"
+      ],
+      "created": "2026-12-05T17:54:04Z",
+      "last_seen": "2026-12-05T17:54:04Z"
     }
   ]
 }
