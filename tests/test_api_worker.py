@@ -231,6 +231,89 @@ def test_worker_claim_task_expired_lease_and_cooldowns():
     assert data["task_id"] == "task-expired"
 
 
+def test_worker_claim_task_does_not_delete_duplicates():
+    mock_worker_key_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo = MagicMock()
+    mock_tracker_stats_repo = MagicMock()
+
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    pending = TaskDocument(
+        _id="task-pending",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    completed = TaskDocument(
+        _id="task-completed",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="completed",
+        created_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    duplicate_stats = TaskDocument(
+        _id="task-stats-pending",
+        info_hash=VALID_HASH,
+        task_type="scrape_stats",
+        tracker_url="udp://tracker.test:1337",
+        status="pending",
+    )
+    mock_task_repo.find_claimable.return_value = [pending, duplicate_stats]
+    mock_task_repo.find_by_info_hash.return_value = [
+        pending,
+        completed,
+        duplicate_stats,
+    ]
+    mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
+        info_hash=VALID_HASH
+    )
+    mock_tracker_stats_repo.find_by_info_hash.return_value = [
+        TrackerStatDocument(info_hash=VALID_HASH, tracker_url="udp://tracker.test:1337")
+    ]
+
+    claimable = {t.id: t for t in (pending, duplicate_stats)}
+
+    def update_mock_task(
+        task_id: str,
+        status: str,
+        lease_expires_at: datetime | None = None,
+        claimed_at: datetime | None = None,
+        last_attempt_at: datetime | None = None,
+        error_message: str | None = None,
+    ) -> TaskDocument:
+        task = claimable[task_id]
+        task.status = status
+        task.lease_expires_at = lease_expires_at
+        return task
+
+    mock_task_repo.update_task_status.side_effect = update_mock_task
+
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_torrent_repo
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: (
+        mock_tracker_stats_repo
+    )
+    app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
+        get_hits=lambda h: 0
+    )
+
+    try:
+        response = client.post(
+            "/worker/tasks/claim", headers={"X-Worker-Key": "valid-key"}
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["task_id"] == "task-pending"
+    assert mock_task_repo.update_task_status.call_count == 1
+    mock_task_repo.delete.assert_not_called()
+    assert pending.status == "claimed"
+
+
 def test_worker_upload_torrent_full():
     mock_worker_key_repo = MagicMock()
     mock_task_repo = MagicMock()
@@ -440,7 +523,7 @@ def test_worker_task_fail_not_found():
     assert response.status_code == 404
 
 
-def test_torrent_upload_completes_all_duplicate_tasks():
+def test_upload_torrent_marks_scrape_task_completed():
     mock_worker_key_repo = MagicMock()
     mock_task_repo = MagicMock()
     mock_torrent_repo = MagicMock()
@@ -453,7 +536,7 @@ def test_torrent_upload_completes_all_duplicate_tasks():
         _id="task-1",
         info_hash=VALID_HASH,
         task_type="scrape_torrent",
-        status="pending",
+        status="claimed",
     )
     task2 = TaskDocument(
         _id="task-2",
@@ -493,3 +576,6 @@ def test_torrent_upload_completes_all_duplicate_tasks():
     assert response.status_code == 201
     assert task1.status == "completed"
     assert task2.status == "completed"
+    assert task1.updated_at is not None
+    assert task2.updated_at is not None
+    mock_task_repo.delete.assert_not_called()

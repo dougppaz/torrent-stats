@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import logging
+
+from torrent_stats.db.models import TaskDocument
+from torrent_stats.db.repository import (
+    TaskRepository,
+    TorrentMetadataRepository,
+    TrackerStatsRepository,
+)
+
+logger = logging.getLogger("torrent_stats.worker")
+
+
+class TaskReconcilerService:
+    def __init__(
+        self,
+        task_repository: TaskRepository,
+        torrent_repository: TorrentMetadataRepository,
+        tracker_stats_repository: TrackerStatsRepository,
+    ) -> None:
+        self.task_repo = task_repository
+        self.torrent_repo = torrent_repository
+        self.tracker_stats_repo = tracker_stats_repository
+
+    def reconcile(self, info_hash: str) -> None:
+        torrent = self.torrent_repo.find_by_info_hash(info_hash)
+        if not torrent:
+            return
+
+        existing_tasks = self.task_repo.find_by_info_hash(info_hash)
+
+        # 1. Reconcile scrape_torrent task
+        scrape_torrent_tasks = [
+            t for t in existing_tasks if t.task_type == "scrape_torrent"
+        ]
+        if not scrape_torrent_tasks:
+            self.task_repo.save(
+                TaskDocument(
+                    info_hash=info_hash, task_type="scrape_torrent", status="pending"
+                )
+            )
+        elif not any(t.status == "completed" for t in scrape_torrent_tasks):
+            expired = [t for t in scrape_torrent_tasks if t.is_expired]
+            if expired:
+                for task in expired:
+                    self.task_repo.delete(task.id)
+                self.task_repo.save(
+                    TaskDocument(
+                        info_hash=info_hash,
+                        task_type="scrape_torrent",
+                        status="pending",
+                    )
+                )
+
+        # 2. Reconcile scrape_stats tasks for trackers
+        tracker_docs = self.tracker_stats_repo.find_by_info_hash(info_hash)
+        for tr_doc in tracker_docs:
+            tr_url = tr_doc.tracker_url
+            stat_tasks = [
+                t
+                for t in existing_tasks
+                if t.task_type == "scrape_stats" and t.tracker_url == tr_url
+            ]
+            if not stat_tasks:
+                self.task_repo.save(
+                    TaskDocument(
+                        info_hash=info_hash,
+                        task_type="scrape_stats",
+                        status="pending",
+                        tracker_url=tr_url,
+                    )
+                )
+                continue
+
+            # Ensure only one task exists per tracker, prune older ones
+            if len(stat_tasks) > 1:
+                stat_tasks.sort(key=lambda x: (x.created_at, x.id), reverse=True)
+                for old_task in stat_tasks[1:]:
+                    self.task_repo.delete(old_task.id)
+                stat_tasks = [stat_tasks[0]]
+
+            current_task = stat_tasks[0]
+            if current_task.status != "completed" and current_task.is_expired:
+                self.task_repo.delete(current_task.id)
+                self.task_repo.save(
+                    TaskDocument(
+                        info_hash=info_hash,
+                        task_type="scrape_stats",
+                        status="pending",
+                        tracker_url=tr_url,
+                    )
+                )

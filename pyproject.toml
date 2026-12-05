@@ -43,6 +43,10 @@ ignore_missing_imports = true
 check_untyped_defs = true
 files = ["torrent_stats"]
 
+[[tool.mypy.overrides]]
+module = "torrent_stats.db.models"
+warn_unused_ignores = false
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

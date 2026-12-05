@@ -4,7 +4,7 @@ Resolving info hashes into .torrent files, detailed file trees, and live peer/se
 
 ## Architecture & Stack
 
-- **API (`torrent_stats/` - Python)**: FastAPI + CouchDB (Repository pattern) + Redis (12h hourly hit buckets synced to CouchDB `total_hits`/`last_hit_at`, task leases). Agnostic storage profiles (Local storage default via `fsspec`, recording profile key & storage parameters, rendering download URLs via absolute local paths or profile templates).
+- **API (`torrent_stats/` - Python)**: FastAPI + CouchDB (Repository pattern) + Redis (12h hourly hit buckets synced to CouchDB `total_hits`/`last_hit_at`, task leases, and a Sorted Set task queue consumed by an in-process background reconciler that creates scrape tasks asynchronously). Agnostic storage profiles (Local storage default via `fsspec`, recording profile key & storage parameters, rendering download URLs via absolute local paths or profile templates).
 - **Worker (`worker/` - Go)**: Standalone binary communicating via authenticated HTTP API endpoints (`X-Worker-Key`) with ACK/leases and automatic tracker pruning after 3 consecutive failures.
 
 ---
@@ -93,11 +93,16 @@ The API service can be configured using the following environment variables (or 
 | `COUCHDB_TASKS_DB_NAME` | `torrent_stats_tasks` | CouchDB tasks database name |
 | `COUCHDB_TRACKERS_DB_NAME` | `torrent_trackers_stats` | CouchDB tracker stats database name |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis connection URL |
-| `WORKER_SCRAPE_STATS_FAILURE_COOLDOWN_SECONDS` | `10800` (3 hours) | Failure cooldown before retrying a failed tracker stats scrape task |
-| `WORKER_SCRAPE_TORRENT_FAILURE_COOLDOWN_SECONDS` | `3600` (1 hour) | Failure cooldown before retrying a failed torrent scrape task |
-| `WORKER_SCRAPE_STATS_COOLDOWN_SECONDS` | `1800` (30 minutes) | Update cooldown before re-scraping tracker stats |
-| `WORKER_TASK_LEASE_SECONDS` | `300` (5 minutes) | Task lease/ACK timeout for active workers |
+| `QUEUE_REDIS_URL` | `redis://localhost:6379/0` | Dedicated Redis connection URL for the task queue |
+| `QUEUE_ZSET_KEY` | `torrent:queue:zset` | Redis sorted set key for task queueing |
+| `QUEUE_POLL_INTERVAL_SECONDS` | `1.0` | Polling interval in seconds for the background task reconciler loop |
+| `QUEUE_ERROR_BACKOFF_SECONDS` | `2.0` | Backoff delay in seconds on task reconciler loop errors |
+| `TASKS_SCRAPE_STATS_FAILURE_COOLDOWN_SECONDS` | `10800` (3 hours) | Failure cooldown before retrying a failed tracker stats scrape task |
+| `TASKS_SCRAPE_TORRENT_FAILURE_COOLDOWN_SECONDS` | `3600` (1 hour) | Failure cooldown before retrying a failed torrent scrape task |
+| `TASKS_SCRAPE_STATS_COOLDOWN_SECONDS` | `1800` (30 minutes) | Update cooldown before re-scraping tracker stats |
+| `TASKS_LEASE_SECONDS` | `300` (5 minutes) | Task lease/ACK timeout for active workers |
 | `WORKER_KEY_SALT` | `change-this-salt-in-production` | Salt used for secure HMAC-SHA256 hashing of worker API keys |
+| `WORKER_ALLOW_ANY_KEY` | `false` | Allow any worker key (development/testing only) |
 | `CURRENT_STORAGE_PROFILE` | `default` | Active storage profile key to use for uploads |
 | `STORAGE_PROFILE_[KEY]_[PARAM]` | *none* | Dynamic storage profile configuration (e.g., `STORAGE_PROFILE_LOCAL_TYPE=local`, `STORAGE_PROFILE_LOCAL_TARGET_PATH_TEMPLATE=.torrents/{info_hash}.torrent`) |
 

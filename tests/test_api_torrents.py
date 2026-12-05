@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 from torrent_stats.db.models import (
     TaskDocument,
@@ -12,6 +13,7 @@ from torrent_stats.db.models import (
 from torrent_stats.interfaces.api.depends import (
     get_hit_counter_service,
     get_storage_manager,
+    get_task_queue_service,
     get_task_repository,
     get_torrent_repository,
     get_tracker_stats_repository,
@@ -21,6 +23,15 @@ from torrent_stats.interfaces.api.main import app
 client = TestClient(app)
 
 VALID_HASH = "abcdef1234567890abcdef1234567890abcdef12"
+
+
+@pytest.fixture(autouse=True)
+def mock_task_queue():
+    queue = MagicMock()
+    queue.enqueue.return_value = True
+    app.dependency_overrides[get_task_queue_service] = lambda: queue
+    yield queue
+    app.dependency_overrides.pop(get_task_queue_service, None)
 
 
 def test_get_torrent_endpoint_missing():
@@ -56,8 +67,31 @@ def test_get_torrent_endpoint_missing():
     assert data["info_hash"] == VALID_HASH
     assert data["total_hits"] == 10
     assert data["download_url"] is None
-    assert len(data["tasks"]) == 1
-    assert data["tasks"][0]["status"] == "pending"
+    assert "tasks" not in data
+
+
+def test_get_torrent_detail_does_not_query_task_repository():
+    mock_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
+    mock_storage = __import__("unittest.mock").mock.MagicMock()
+
+    mock_hit_counter.record_hit.return_value = (1, None)
+    mock_repo.get_or_create.return_value = (TorrentMetadata(info_hash=VALID_HASH), True)
+
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
+    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}?trackers=udp://tracker:1337")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    # The task repository is never touched: no read, no write, no delete
+    assert mock_task_repo.mock_calls == []
 
 
 def test_get_torrent_endpoint_existing():
@@ -101,8 +135,43 @@ def test_get_torrent_endpoint_existing():
     data = response.json()
     assert data["name"] == "Existing Torrent"
     assert data["download_url"] == "https://download.asdf.com/torrents/abc.torrent"
-    assert len(data["tasks"]) == 1
-    assert data["tasks"][0]["status"] == "completed"
+    assert "tasks" not in data
+
+
+def test_get_torrent_detail_has_no_tasks_field():
+    mock_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
+    mock_storage = __import__("unittest.mock").mock.MagicMock()
+
+    mock_hit_counter.record_hit.return_value = (
+        7,
+        datetime(2026, 11, 7, 0, 0, 0, tzinfo=UTC),
+    )
+    mock_repo.get_or_create.return_value = (
+        TorrentMetadata(info_hash=VALID_HASH, name="No Tasks Torrent"),
+        True,
+    )
+    mock_task_repo.find_by_info_hash.return_value = [
+        TaskDocument(info_hash=VALID_HASH, task_type="scrape_torrent", status="pending")
+    ]
+
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
+    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "tasks" not in data
+    assert data["info_hash"] == VALID_HASH
+    assert data["name"] == "No Tasks Torrent"
+    assert data["total_hits"] == 7
 
 
 @patch("torrent_stats.controllers.torrents.trackers_settings")
@@ -148,7 +217,135 @@ def test_get_torrent_with_default_trackers(mock_trackers_settings):
     assert data["tracker_stats"][0]["tracker_url"] == "udp://default.tracker:1337"
 
 
-def test_get_torrent_task_error_message():
+def test_get_torrent_tasks_lists_all_tasks():
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo.find_by_info_hash.return_value = [
+        TaskDocument(
+            _id="task-torrent-1",
+            info_hash=VALID_HASH,
+            task_type="scrape_torrent",
+            status="completed",
+            created_at=datetime(2026, 11, 7, 0, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-stats-1",
+            info_hash=VALID_HASH,
+            task_type="scrape_stats",
+            status="failed",
+            tracker_url="udp://tracker:1337",
+            error_message="scrape_torrent task execution not yet implemented",
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+            created_at=datetime(2026, 11, 7, 0, 30, 0, tzinfo=UTC),
+        ),
+    ]
+
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}/tasks")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 2
+    mock_task_repo.find_by_info_hash.assert_called_once_with(VALID_HASH)
+
+    assert data[0]["task_id"] == "task-torrent-1"
+    assert data[0]["task_type"] == "scrape_torrent"
+    assert data[0]["status"] == "completed"
+    assert data[0]["tracker_url"] is None
+    assert data[0]["created_at"] == "2026-11-07T00:00:00Z"
+
+    assert data[1]["task_id"] == "task-stats-1"
+    assert data[1]["task_type"] == "scrape_stats"
+    assert data[1]["status"] == "failed"
+    assert data[1]["tracker_url"] == "udp://tracker:1337"
+    assert data[1]["updated_at"] == "2026-11-07T01:00:00Z"
+    assert (
+        data[1]["error_message"] == "scrape_torrent task execution not yet implemented"
+    )
+
+
+def test_get_torrent_tasks_updated_at_precedence():
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo.find_by_info_hash.return_value = [
+        TaskDocument(
+            _id="task-all-three",
+            info_hash=VALID_HASH,
+            task_type="scrape_stats",
+            status="completed",
+            tracker_url="udp://tracker:1337",
+            updated_at=datetime(2026, 11, 7, 3, 0, 0, tzinfo=UTC),
+            tracker_updated_at=datetime(2026, 11, 7, 2, 0, 0, tzinfo=UTC),
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-tracker-only",
+            info_hash=VALID_HASH,
+            task_type="scrape_stats",
+            status="failed",
+            tracker_url="udp://tracker:1337",
+            tracker_updated_at=datetime(2026, 11, 7, 2, 0, 0, tzinfo=UTC),
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-attempt-only",
+            info_hash=VALID_HASH,
+            task_type="scrape_torrent",
+            status="failed",
+            last_attempt_at=datetime(2026, 11, 7, 1, 0, 0, tzinfo=UTC),
+        ),
+        TaskDocument(
+            _id="task-no-timestamps",
+            info_hash=VALID_HASH,
+            task_type="scrape_torrent",
+            status="pending",
+        ),
+    ]
+
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}/tasks")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    # updated_at wins over tracker_updated_at, which wins over last_attempt_at
+    assert data[0]["updated_at"] == "2026-11-07T03:00:00Z"
+    assert data[1]["updated_at"] == "2026-11-07T02:00:00Z"
+    assert data[2]["updated_at"] == "2026-11-07T01:00:00Z"
+    assert data[3]["updated_at"] is None
+
+
+def test_get_torrent_tasks_returns_empty_list_when_none():
+    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_task_repo.find_by_info_hash.return_value = []
+
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}/tasks")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_get_torrent_tasks_invalid_info_hash_returns_422():
+    response = client.get("/torrents/short/tasks")
+    assert response.status_code == 422
+
+
+def test_get_torrent_invalid_info_hash():
+    response = client.get("/torrents/short")
+    assert response.status_code == 422
+
+
+def test_get_torrent_read_only_enqueues_task(mock_task_queue):
     mock_repo = __import__("unittest.mock").mock.MagicMock()
     mock_task_repo = __import__("unittest.mock").mock.MagicMock()
     mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
@@ -162,237 +359,45 @@ def test_get_torrent_task_error_message():
     mock_repo.get_or_create.return_value = (meta, False)
     mock_task_repo.find_by_info_hash.return_value = [
         TaskDocument(
+            info_hash=VALID_HASH, task_type="scrape_torrent", status="completed"
+        ),
+        TaskDocument(
             info_hash=VALID_HASH,
-            task_type="scrape_torrent",
+            task_type="scrape_stats",
             status="failed",
-            error_message="scrape_torrent task execution not yet implemented",
-        )
+            tracker_url="udp://tracker:1337",
+            last_attempt_at=datetime.now(UTC),
+        ),
     ]
 
-    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
-    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
-    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
-    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
-
-    try:
-        response = client.get(f"/torrents/{VALID_HASH}")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    data = response.json()
-    assert len(data["tasks"]) == 1
-    assert data["tasks"][0]["status"] == "failed"
-    assert (
-        data["tasks"][0]["error_message"]
-        == "scrape_torrent task execution not yet implemented"
-    )
-
-
-def test_get_torrent_invalid_info_hash():
-    response = client.get("/torrents/short")
-    assert response.status_code == 422
-
-
-def test_get_torrent_renew_failed_scrape_torrent_cooldown_expired():
-    from datetime import timedelta
-
-    mock_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
-    mock_storage = __import__("unittest.mock").mock.MagicMock()
-
-    mock_hit_counter.record_hit.return_value = (
-        1,
-        datetime(2026, 11, 7, 0, 0, 0, tzinfo=UTC),
-    )
-    meta = TorrentMetadata(info_hash=VALID_HASH)
-    mock_repo.get_or_create.return_value = (meta, False)
-
-    past = datetime.now(UTC) - timedelta(hours=15)
-    old_task = TaskDocument(
-        _id="task-old",
-        info_hash=VALID_HASH,
-        task_type="scrape_torrent",
-        status="failed",
-        last_attempt_at=past,
-    )
-    mock_task_repo.find_by_info_hash.return_value = [old_task]
+    mock_tracker_repo = __import__("unittest.mock").mock.MagicMock()
+    mock_tracker_repo.find_by_info_hash.return_value = []
 
     app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
     app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
     app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: mock_tracker_repo
+
+    call_order = __import__("unittest.mock").mock.MagicMock()
+    call_order.attach_mock(mock_task_queue.enqueue, "enqueue")
+    call_order.attach_mock(mock_tracker_repo.get_or_create, "get_or_create")
 
     try:
-        response = client.get(f"/torrents/{VALID_HASH}")
+        response = client.get(f"/torrents/{VALID_HASH}?trackers=udp://tracker:1337")
     finally:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    mock_task_repo.delete.assert_not_called()
-    mock_task_repo.save.assert_called()
-
-
-def test_get_torrent_no_renew_failed_scrape_torrent_cooldown_active():
-    from datetime import timedelta
-
-    mock_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
-    mock_storage = __import__("unittest.mock").mock.MagicMock()
-
-    mock_hit_counter.record_hit.return_value = (
-        1,
-        datetime(2026, 11, 7, 0, 0, 0, tzinfo=UTC),
-    )
-    meta = TorrentMetadata(info_hash=VALID_HASH)
-    mock_repo.get_or_create.return_value = (meta, False)
-
-    recent = datetime.now(UTC) - timedelta(minutes=10)
-    old_task = TaskDocument(
-        _id="task-old",
-        info_hash=VALID_HASH,
-        task_type="scrape_torrent",
-        status="failed",
-        last_attempt_at=recent,
-    )
-    mock_task_repo.find_by_info_hash.return_value = [old_task]
-
-    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
-    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
-    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
-    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
-
-    try:
-        response = client.get(f"/torrents/{VALID_HASH}")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    mock_task_repo.delete.assert_not_called()
-
-
-def test_get_torrent_no_renew_completed_scrape_torrent():
-    from datetime import timedelta
-
-    mock_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
-    mock_storage = __import__("unittest.mock").mock.MagicMock()
-
-    mock_hit_counter.record_hit.return_value = (
-        1,
-        datetime(2026, 11, 7, 0, 0, 0, tzinfo=UTC),
-    )
-    meta = TorrentMetadata(info_hash=VALID_HASH)
-    mock_repo.get_or_create.return_value = (meta, False)
-
-    past = datetime.now(UTC) - timedelta(hours=20)
-    completed_task = TaskDocument(
-        _id="task-completed",
-        info_hash=VALID_HASH,
-        task_type="scrape_torrent",
-        status="completed",
-        last_attempt_at=past,
-    )
-    mock_task_repo.find_by_info_hash.return_value = [completed_task]
-
-    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
-    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
-    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
-    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
-
-    try:
-        response = client.get(f"/torrents/{VALID_HASH}")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    mock_task_repo.delete.assert_not_called()
-
-
-def test_get_torrent_renew_scrape_stats_cooldown_expired():
-    from datetime import timedelta
-
-    mock_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
-    mock_storage = __import__("unittest.mock").mock.MagicMock()
-
-    mock_hit_counter.record_hit.return_value = (
-        1,
-        datetime(2026, 11, 7, 0, 0, 0, tzinfo=UTC),
-    )
-    meta = TorrentMetadata(
-        info_hash=VALID_HASH,
-    )
-    mock_repo.get_or_create.return_value = (meta, False)
-
-    past = datetime.now(UTC) - timedelta(hours=7)
-    stats_task = TaskDocument(
-        _id="task-stats",
-        info_hash=VALID_HASH,
-        task_type="scrape_stats",
-        status="completed",
-        tracker_url="udp://tracker:1337",
-        tracker_updated_at=past,
-    )
-    torrent_scrape = TaskDocument(
-        _id="task-scrape",
-        info_hash=VALID_HASH,
-        task_type="scrape_torrent",
-        status="completed",
-    )
-    mock_task_repo.find_by_info_hash.return_value = [torrent_scrape, stats_task]
-
-    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
-    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
-    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
-    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
-    mock_tracker_stats_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_tracker_stats_repo.find_by_info_hash.return_value = [
-        TrackerStatDocument(
-            info_hash=VALID_HASH, tracker_url="udp://tracker:1337", seeds=1, peers=1
-        )
-    ]
-    app.dependency_overrides[get_tracker_stats_repository] = lambda: (
-        mock_tracker_stats_repo
-    )
-
-    try:
-        response = client.get(f"/torrents/{VALID_HASH}")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    mock_task_repo.delete.assert_not_called()
-    mock_task_repo.save.assert_called()
-
-
-def test_torrent_controller_scrape_completed_guard():
-    mock_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_task_repo = __import__("unittest.mock").mock.MagicMock()
-    mock_hit_counter = __import__("unittest.mock").mock.MagicMock()
-    mock_storage = __import__("unittest.mock").mock.MagicMock()
-
-    mock_hit_counter.record_hit.return_value = (1, datetime.now(UTC))
-    meta = TorrentMetadata(info_hash=VALID_HASH)
-    mock_repo.get_or_create.return_value = (meta, False)
-    completed_task = TaskDocument(
-        info_hash=VALID_HASH, task_type="scrape_torrent", status="completed"
-    )
-    mock_task_repo.find_by_info_hash.return_value = [completed_task]
-
-    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
-    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
-    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
-    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
-
-    try:
-        response = client.get(f"/torrents/{VALID_HASH}")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
+    # Read-only: no synchronous task writes or deletes regardless of task state
     mock_task_repo.save.assert_not_called()
+    mock_task_repo.delete.assert_not_called()
+    # The requested info_hash is queued for asynchronous reconciliation
+    mock_task_queue.enqueue.assert_called_once_with(VALID_HASH)
+    # Tracker documents are created before the hash is queued, so the reconciler sees them
+    call_names = [call[0] for call in call_order.mock_calls]
+    assert "get_or_create" in call_names
+    assert call_names.index("enqueue") > call_names.index("get_or_create")
+    # The detail response carries no task documents; they live on /torrents/{hash}/tasks
+    data = response.json()
+    assert "tasks" not in data

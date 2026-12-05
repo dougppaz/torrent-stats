@@ -69,7 +69,6 @@ def get_task_claim_controller(
         task_repository=task_repository,
         torrent_repository=torrent_repository,
         tracker_stats_repository=tracker_stats_repository,
-        worker_settings=worker_settings,
         hit_counter=hit_counter,
     )
 

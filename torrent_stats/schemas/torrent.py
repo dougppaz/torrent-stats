@@ -5,7 +5,6 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from torrent_stats.schemas.task import TaskResponse
 from torrent_stats.schemas.tracker_stat import TrackerStatResponse
 
 
@@ -25,4 +24,3 @@ class TorrentDetailResponse(BaseModel):
     last_hit_at: datetime | None = None
     files: list[TorrentFileResponse] | None = None
     tracker_stats: list[TrackerStatResponse] = []
-    tasks: list[TaskResponse] = []

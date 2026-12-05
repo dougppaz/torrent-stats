@@ -1,0 +1,51 @@
+# LESSONS - auto-maintained by scripts/lessons.py
+
+> Machine-owned. Do NOT hand-edit. Changes are overwritten on the next `lessons.py` write.
+> Canonical state lives in `.specs/lessons.json`. Edit lessons only via the script.
+> promote_threshold=2 distinct features · window_days=45 · quarantine_threshold=2
+
+## Confirmed (load these at Plan/Checks)
+
+Corroborated across multiple features. Safe to apply as guidance.
+
+_none_
+
+## Candidates (under observation - do NOT load as guidance yet)
+
+Seen once or not yet corroborated. Tracked, not trusted.
+
+### L-001 - Point a check's proof filter at both halves of its criterion, not just the positive test
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `checks` · harmful: 0
+- features: scrape-torrent-task-lifecycle
+- evidence: tasks.md C2, C3 (checks)
+- last seen: 2026-12-05T12:54:11Z
+
+### L-002 - Select proofs with -k on the shared subject phrase so newly added negative tests are covered too
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `checks` · harmful: 0
+- features: scrape-torrent-task-lifecycle
+- evidence: tasks.md C2, C3 (checks)
+- last seen: 2026-12-05T12:54:11Z
+
+### L-003 - An idempotent ensure that decides from name plus ddoc must also compare the stored definition (fields and type) before adopting it; on drift delete and recreate under a warning
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `db` · harmful: 0
+- features: couchdb-mango-indexes
+- evidence: C4 findings table in .specs/features/couchdb-mango-indexes/verification.md (db)
+- last seen: 2026-12-05T16:24:32Z
+
+### L-004 - A test asserting a swallowed failure is logged must pin the log level that the criterion names, not only the message text
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `checks` · harmful: 0
+- features: couchdb-mango-indexes
+- evidence: C5 findings table in .specs/features/couchdb-mango-indexes/verification.md (checks)
+- last seen: 2026-12-05T16:24:32Z
+
+### L-005 - Write CouchDB API paths from a live probe, not from memory; the Mango index delete path is /db/_index/ddoc/json/name, which memory names wrongly
+- signal: `spec_precision_gap` · recurrence: 1 feature(s) · scope: `specs` · harmful: 0
+- features: couchdb-mango-indexes
+- evidence: plan.md Landing note in .specs/features/couchdb-mango-indexes (specs)
+- last seen: 2026-12-05T16:24:32Z
+
+## Quarantined (failed when applied - ignore)
+
+A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.
+
+_none_
