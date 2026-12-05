@@ -50,6 +50,6 @@ Proof: run tests | tests/test_api_metrics.py::test_metrics_collector_reuses_queu
 
 - **Settled mid-build:** none
 - **Dispatched:** Verifier self-verified (degraded - no sub-agent), planned at the checks commit
-- **Boundary:** not closed
+- **Boundary:** C1-C5 closed at the implementation commit
 - **Abandoned:** none
 - **Walked:** n/a - no screen
