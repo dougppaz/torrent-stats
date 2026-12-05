@@ -120,37 +120,27 @@ What the counters count is also printed as it happens, so a pass can be reconstr
 | Excluded | Why |
 | --- | --- |
 | Logging in `reconcile_loop` around `dequeue` / dispatch | the loop already logs its failures; the requirement is the pass inside `reconcile` |
-| Changing `reconcile`'s exception behaviour or adding a failure summary line | the loop's `logger.exception` already reports a broken pass; this is question Q5 below |
+| Changing `reconcile`'s exception behaviour or adding a failure summary line | the loop's `logger.exception` already reports a broken pass, and a pass that raises emits no closing line (see Assumptions) |
 | Metrics or tracing for reconciliation counters | the repo already exposes Prometheus business metrics; this feature is log lines only |
-| Renaming the `torrent_stats.worker` logger used by `task_queue.py` and the worker routers | out of scope of `reconcile`; captured as question Q4 below |
+| Renaming the `torrent_stats.worker` logger used by `task_queue.py` and the worker routers | the logger name stays as decided in Assumptions; a rename is its own change |
 | README / architecture doc updates | no setting, route or stored shape changes |
 
 ## Assumptions
 
 | Assumption | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
-| Message format | prose plus `key=value` pairs, arguments passed through `%s` / `%d` placeholders | matches existing calls such as `logger.info("Task %s failed: %s", ...)` and stays greppable by `info_hash=` | n |
-| Start record | one `DEBUG` `Reconciling info_hash=<hash>` at entry | pairs with the closing `INFO` so a pass that hangs is visible | n |
-| `kept` counting | one per existing task that survives the pass, duplicates pruned before counting | makes `created + kept` comparable to the task count after the pass | n |
-| Duplicate pruning | counted once in `deleted`, `reason=duplicate` | a pruned duplicate is a deletion like any other | n |
-| Duration field | none | `INFO` lines stay stable for the tests; the loop's timestamps already date the pass | n |
+| Closing `INFO` fields | `info_hash`, `created`, `deleted`, `kept`, plus `outcome=skipped` only for the missing-torrent case | user confirmed the recommended set; `duration_ms` and `trackers=<n>` rejected as noise on every pass | y |
+| Missing-torrent case | one `INFO` with `outcome=skipped created=0 deleted=0 kept=0` | user confirmed; every dequeued hash closes with a line instead of today's silent `return` | y |
+| Per-decision level | `DEBUG` per created/deleted task, one `INFO` for the summary | user confirmed; deletions are not loud enough to warrant `INFO` on every pass | y |
+| Logger name | `torrent_stats.worker`, already declared in `task_reconciler.py` | user confirmed; existing log filters and `caplog` assertions stay valid | y |
+| Failure path | no closing line when `reconcile` raises; `reconcile_loop`'s `logger.exception` reports it | user confirmed; an `INFO` must not claim a pass finished when it did not | y |
+| Message format | prose plus `key=value` pairs, arguments passed through `%s` / `%d` placeholders | matches existing calls such as `logger.info("Task %s failed: %s", ...)` and stays greppable by `info_hash=` | y |
+| Start record | one `DEBUG` `Reconciling info_hash=<hash>` at entry | pairs with the closing `INFO` so a pass that hangs is visible | y |
+| `kept` counting | one per existing task that survives the pass, duplicates pruned before counting | makes `created + kept` comparable to the task count after the pass | y |
+| Duplicate pruning | counted once in `deleted`, `reason=duplicate` | a pruned duplicate is a deletion like any other | y |
+| Duration field | none | `INFO` lines stay stable for the tests; the loop's timestamps already date the pass | y |
 
-**Open questions (block the build):**
-
-- **Q1 - `blocks`**: which fields the closing `INFO` carries. Recommendation: `info_hash`,
-  `created`, `deleted`, `kept`, and `outcome=skipped` only for the missing-torrent case. The
-  alternative is adding `duration_ms` and `trackers=<n>`.
-- **Q2 - `blocks`**: whether the missing-torrent case logs at all. Recommendation: yes, one `INFO`
-  with `outcome=skipped`, so every dequeued hash closes with a line. Alternative: `DEBUG` only, or
-  nothing (today's silence).
-- **Q3 - `blocks`**: per-decision level. Recommendation: `DEBUG` for each created/deleted task and
-  one `INFO` for the summary. Alternative: `INFO` for deletions too (destructive action, louder).
-- **Q4 - `blocks`**: logger name. Recommendation: keep `torrent_stats.worker`, already declared in
-  the module, so log filters and existing `caplog` assertions stay valid. Alternative: introduce
-  `torrent_stats.reconciler`.
-- **Q5 - `blocks`**: the failure path. Recommendation: leave it to `reconcile_loop`'s
-  `logger.exception`, so no `INFO` closes a pass that raised. Alternative: emit
-  `level=ERROR outcome=failed` from `reconcile` before re-raising.
+**Open questions:** none - all resolved above.
 
 ## Differences from the source
 
