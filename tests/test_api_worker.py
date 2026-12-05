@@ -523,7 +523,7 @@ def test_worker_task_fail_not_found():
     assert response.status_code == 404
 
 
-def test_torrent_upload_completes_all_duplicate_tasks():
+def test_upload_torrent_marks_scrape_task_completed():
     mock_worker_key_repo = MagicMock()
     mock_task_repo = MagicMock()
     mock_torrent_repo = MagicMock()
@@ -536,7 +536,7 @@ def test_torrent_upload_completes_all_duplicate_tasks():
         _id="task-1",
         info_hash=VALID_HASH,
         task_type="scrape_torrent",
-        status="pending",
+        status="claimed",
     )
     task2 = TaskDocument(
         _id="task-2",
@@ -576,3 +576,6 @@ def test_torrent_upload_completes_all_duplicate_tasks():
     assert response.status_code == 201
     assert task1.status == "completed"
     assert task2.status == "completed"
+    assert task1.updated_at is not None
+    assert task2.updated_at is not None
+    mock_task_repo.delete.assert_not_called()

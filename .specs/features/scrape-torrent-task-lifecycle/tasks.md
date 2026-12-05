@@ -92,13 +92,14 @@ T2 -> T3
 
 **Done when**:
 
-- [ ] `upload_torrent()` updates matching `scrape_torrent` tasks to `status="completed"`
-- [ ] No task deletion or cleanup routines are triggered during upload
-- [ ] Unit tests pass in `tests/test_api_worker.py`
-- [ ] Gate check passes: `poetry run pytest tests/test_api_worker.py`
+- [x] `upload_torrent()` updates matching `scrape_torrent` tasks to `status="completed"`
+- [x] No task deletion or cleanup routines are triggered during upload
+- [x] Unit tests pass in `tests/test_api_worker.py`
+- [x] Gate check passes: `poetry run pytest tests/test_api_worker.py`
 
 **Tests**: unit
 **Gate**: quick
+**Status**: done
 
 ---
 
