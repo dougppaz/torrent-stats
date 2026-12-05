@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "promote_threshold": 2,
+  "window_days": 45,
+  "quarantine_threshold": 2,
+  "next_id": 3,
+  "lessons": [
+    {
+      "id": "L-001",
+      "key": "weak_test::point a check s proof filter at both halves of its criterion not just the positive test",
+      "text": "Point a check's proof filter at both halves of its criterion, not just the positive test",
+      "signal": "weak_test",
+      "scope": "checks",
+      "status": "candidate",
+      "features": [
+        "scrape-torrent-task-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "tasks.md C2, C3 (checks)"
+      ],
+      "created": "2026-12-05T12:54:11Z",
+      "last_seen": "2026-12-05T12:54:11Z"
+    },
+    {
+      "id": "L-002",
+      "key": "weak_test::select proofs with k on the shared subject phrase so newly added negative tests are covered too",
+      "text": "Select proofs with -k on the shared subject phrase so newly added negative tests are covered too",
+      "signal": "weak_test",
+      "scope": "checks",
+      "status": "candidate",
+      "features": [
+        "scrape-torrent-task-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "tasks.md C2, C3 (checks)"
+      ],
+      "created": "2026-12-05T12:54:11Z",
+      "last_seen": "2026-12-05T12:54:11Z"
+    }
+  ]
+}
