@@ -93,11 +93,12 @@ The API service can be configured using the following environment variables (or 
 | `COUCHDB_TASKS_DB_NAME` | `torrent_stats_tasks` | CouchDB tasks database name |
 | `COUCHDB_TRACKERS_DB_NAME` | `torrent_trackers_stats` | CouchDB tracker stats database name |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis connection URL |
-| `WORKER_SCRAPE_STATS_FAILURE_COOLDOWN_SECONDS` | `10800` (3 hours) | Failure cooldown before retrying a failed tracker stats scrape task |
-| `WORKER_SCRAPE_TORRENT_FAILURE_COOLDOWN_SECONDS` | `3600` (1 hour) | Failure cooldown before retrying a failed torrent scrape task |
-| `WORKER_SCRAPE_STATS_COOLDOWN_SECONDS` | `1800` (30 minutes) | Update cooldown before re-scraping tracker stats |
-| `WORKER_TASK_LEASE_SECONDS` | `300` (5 minutes) | Task lease/ACK timeout for active workers |
+| `TASKS_SCRAPE_STATS_FAILURE_COOLDOWN_SECONDS` | `10800` (3 hours) | Failure cooldown before retrying a failed tracker stats scrape task |
+| `TASKS_SCRAPE_TORRENT_FAILURE_COOLDOWN_SECONDS` | `3600` (1 hour) | Failure cooldown before retrying a failed torrent scrape task |
+| `TASKS_SCRAPE_STATS_COOLDOWN_SECONDS` | `1800` (30 minutes) | Update cooldown before re-scraping tracker stats |
+| `TASKS_LEASE_SECONDS` | `300` (5 minutes) | Task lease/ACK timeout for active workers |
 | `WORKER_KEY_SALT` | `change-this-salt-in-production` | Salt used for secure HMAC-SHA256 hashing of worker API keys |
+| `WORKER_ALLOW_ANY_KEY` | `false` | Allow any worker key (development/testing only) |
 | `CURRENT_STORAGE_PROFILE` | `default` | Active storage profile key to use for uploads |
 | `STORAGE_PROFILE_[KEY]_[PARAM]` | *none* | Dynamic storage profile configuration (e.g., `STORAGE_PROFILE_LOCAL_TYPE=local`, `STORAGE_PROFILE_LOCAL_TARGET_PATH_TEMPLATE=.torrents/{info_hash}.torrent`) |
 

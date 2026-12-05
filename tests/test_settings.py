@@ -6,6 +6,7 @@ from torrent_stats.settings import (
     CouchDBSettings,
     RedisSettings,
     StorageProfilesSettings,
+    TaskSettings,
     TrackersSettings,
     WorkerSettings,
 )
@@ -22,9 +23,14 @@ def test_settings_initialization():
     assert "redis" in redis_s.redis_url
 
     worker_s = WorkerSettings()
-    assert worker_s.worker_scrape_stats_failure_cooldown_seconds == 10800
-    assert worker_s.worker_scrape_torrent_failure_cooldown_seconds == 3600
-    assert worker_s.worker_scrape_stats_cooldown_seconds == 1800
+    assert worker_s.worker_key_salt == "change-this-salt-in-production"
+    assert worker_s.worker_allow_any_key is False
+
+    task_s = TaskSettings()
+    assert task_s.tasks_scrape_stats_failure_cooldown_seconds == 10800
+    assert task_s.tasks_scrape_torrent_failure_cooldown_seconds == 3600
+    assert task_s.tasks_scrape_stats_cooldown_seconds == 1800
+    assert task_s.tasks_lease_seconds == 300
 
     trackers_s = TrackersSettings()
     assert isinstance(trackers_s.default_trackers, list)

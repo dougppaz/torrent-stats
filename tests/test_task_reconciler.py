@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 from torrent_stats.db.models import TaskDocument, TorrentMetadata, TrackerStatDocument
 from torrent_stats.services.task_reconciler import TaskReconcilerService
-from torrent_stats.settings import worker_settings
+from torrent_stats.settings import task_settings
 
 HASH = "abcdef1234567890abcdef1234567890abcdef12"
 TRACKER = "udp://tracker:1337"
@@ -116,7 +116,7 @@ def test_reconcile_does_not_delete_when_task_is_missing():
 
 
 def test_reconcile_deletes_and_recreates_failed_scrape_torrent_after_cooldown():
-    cooldown = worker_settings.worker_scrape_torrent_failure_cooldown_seconds
+    cooldown = task_settings.tasks_scrape_torrent_failure_cooldown_seconds
     failed = TaskDocument(
         _id="task-failed",
         info_hash=HASH,
@@ -140,7 +140,7 @@ def test_reconcile_deletes_and_recreates_failed_scrape_torrent_after_cooldown():
 
 
 def test_reconcile_keeps_failed_scrape_torrent_within_cooldown():
-    cooldown = worker_settings.worker_scrape_torrent_failure_cooldown_seconds
+    cooldown = task_settings.tasks_scrape_torrent_failure_cooldown_seconds
     failed = TaskDocument(
         info_hash=HASH,
         task_type="scrape_torrent",
@@ -171,7 +171,7 @@ def test_reconcile_keeps_failed_scrape_torrent_without_attempt_timestamp():
 
 
 def test_reconcile_deletes_every_expired_failed_scrape_torrent():
-    cooldown = worker_settings.worker_scrape_torrent_failure_cooldown_seconds
+    cooldown = task_settings.tasks_scrape_torrent_failure_cooldown_seconds
     expired = datetime.now(UTC) - timedelta(seconds=cooldown + 60)
     older = TaskDocument(
         _id="task-older",
@@ -240,7 +240,7 @@ def test_reconcile_keeps_claimed_scrape_torrent_within_lease():
 
 
 def test_reconcile_deletes_claimed_scrape_torrent_past_claimed_at_lease():
-    lease = worker_settings.worker_task_lease_seconds
+    lease = task_settings.tasks_lease_seconds
     claimed = TaskDocument(
         _id="task-claimed",
         info_hash=HASH,
@@ -334,7 +334,7 @@ def test_reconcile_preserves_completed_scrape_torrent_beside_stats():
 
 
 def test_reconcile_resets_failed_scrape_stats_after_cooldown():
-    cooldown = worker_settings.worker_scrape_stats_failure_cooldown_seconds
+    cooldown = task_settings.tasks_scrape_stats_failure_cooldown_seconds
     failed = TaskDocument(
         _id="task-stats",
         info_hash=HASH,
@@ -360,7 +360,7 @@ def test_reconcile_resets_failed_scrape_stats_after_cooldown():
 
 
 def test_reconcile_keeps_failed_scrape_stats_within_cooldown():
-    cooldown = worker_settings.worker_scrape_stats_failure_cooldown_seconds
+    cooldown = task_settings.tasks_scrape_stats_failure_cooldown_seconds
     failed = TaskDocument(
         info_hash=HASH,
         task_type="scrape_stats",

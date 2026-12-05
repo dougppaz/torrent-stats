@@ -9,7 +9,7 @@ from torrent_stats.db.repository import (
     TorrentMetadataRepository,
     TrackerStatsRepository,
 )
-from torrent_stats.settings import worker_settings
+from torrent_stats.settings import task_settings
 
 logger = logging.getLogger("torrent_stats.worker")
 
@@ -31,7 +31,7 @@ class TaskReconcilerService:
             if task.last_attempt_at is None:
                 return False
             return (now - task.last_attempt_at).total_seconds() >= (
-                worker_settings.worker_scrape_torrent_failure_cooldown_seconds
+                task_settings.tasks_scrape_torrent_failure_cooldown_seconds
             )
         if task.status == "claimed":
             if task.lease_expires_at is not None:
@@ -39,7 +39,7 @@ class TaskReconcilerService:
             if task.claimed_at is not None:
                 return (
                     now - task.claimed_at
-                ).total_seconds() >= worker_settings.worker_task_lease_seconds
+                ).total_seconds() >= task_settings.tasks_lease_seconds
         return False
 
     def reconcile(self, info_hash: str) -> None:
@@ -101,7 +101,7 @@ class TaskReconcilerService:
                     if (
                         latest_stat_failed.last_attempt_at
                         and (now - latest_stat_failed.last_attempt_at).total_seconds()
-                        >= worker_settings.worker_scrape_stats_failure_cooldown_seconds
+                        >= task_settings.tasks_scrape_stats_failure_cooldown_seconds
                     ):
                         latest_stat_failed.status = "pending"
                         latest_stat_failed.error_message = None
