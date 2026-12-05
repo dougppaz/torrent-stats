@@ -582,6 +582,36 @@ def test_reconcile_logs_expired_task_creation_at_debug(caplog):
     ]
     assert len(created) == 1
     assert "task_type=scrape_torrent" in created[0]
+    assert f"info_hash={HASH}" in created[0]
+    assert "reason=expired" in created[0]
+
+
+def test_reconcile_logs_expired_stats_creation_at_debug(caplog):
+    cooldown = task_settings.tasks_scrape_stats_failure_cooldown_seconds
+    failed = TaskDocument(
+        _id="task-stats",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="failed",
+        tracker_url=TRACKER,
+        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown + 60),
+    )
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(tasks=[completed_torrent, failed], trackers=[tracker])
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    created = [
+        m for m in _log_messages(caplog, logging.DEBUG) if m.startswith("Created task")
+    ]
+    assert len(created) == 1
+    assert "task_type=scrape_stats" in created[0]
+    assert f"info_hash={HASH}" in created[0]
+    assert f"tracker_url={TRACKER}" in created[0]
     assert "reason=expired" in created[0]
 
 

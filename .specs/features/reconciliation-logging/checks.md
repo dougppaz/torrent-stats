@@ -34,6 +34,7 @@ Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_missing_ta
 
 **C7** - Re-creating an expired task emits one DEBUG with `reason=expired`, and deleting a task emits one DEBUG naming its `id`, `task_type` and `reason=expired` or `reason=duplicate` (AC 5, AC 6)
 Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_expired_task_creation_at_debug PASSED
+Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_expired_stats_creation_at_debug PASSED
 Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_expired_deletion_at_debug PASSED
 Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_duplicate_deletion_at_debug PASSED
 
@@ -49,6 +50,7 @@ Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_nothing_bu
 | create reason (2) | `missing` C6 · `expired` C7 | - |
 | delete reason (2) | `expired` C7 · `duplicate` C7 | - |
 | created task_type (2) | `scrape_torrent` C6 · `scrape_stats` C6 | - |
+| expired recreate task_type (2) | `scrape_torrent` C7 · `scrape_stats` C7 | - |
 | plan Surface routes (0) | none - `None` in plan: no route added or changed | - |
 
 ## Swept
