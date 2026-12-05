@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import redis
@@ -97,3 +98,56 @@ def test_task_queue_default_client_uses_redis_url():
 
     from_url.assert_called_once_with(redis_settings.redis_url, decode_responses=True)
     assert service.redis_client is mock_client
+
+
+class FakeRedisSortedSet:
+    """Minimal in-memory model of the Redis Sorted Set commands the queue uses."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, float] = {}
+
+    def zadd(self, key: str, mapping: dict[str, float], nx: bool = False) -> int:
+        assert key == QUEUE_ZSET_KEY
+        added = 0
+        for member, score in mapping.items():
+            if nx and member in self.items:
+                continue
+            if member not in self.items:
+                added += 1
+            self.items[member] = score
+        return added
+
+    def zpopmin(self, key: str, count: int = 1) -> list[tuple[str, float]]:
+        assert key == QUEUE_ZSET_KEY
+        ordered = sorted(self.items.items(), key=lambda item: (item[1], item[0]))
+        popped = ordered[:count]
+        for member, _ in popped:
+            del self.items[member]
+        return popped
+
+    def zcard(self, key: str) -> int:
+        return len(self.items)
+
+    def delete(self, key: str) -> int:
+        had_items = bool(self.items)
+        self.items.clear()
+        return int(had_items)
+
+
+def test_task_queue_nx_keeps_first_timestamp_and_fifo_order():
+    fake = FakeRedisSortedSet()
+    service = TaskQueueService(redis_client=cast(redis.Redis, fake))
+
+    with patch("torrent_stats.services.task_queue.time.time", return_value=10.0):
+        assert service.enqueue("hash-a") is True
+    with patch("torrent_stats.services.task_queue.time.time", return_value=20.0):
+        assert service.enqueue("hash-b") is True
+        assert service.enqueue("hash-a") is False
+
+    assert fake.items == {"hash-a": 10.0, "hash-b": 20.0}
+    assert service.size() == 2
+    assert service.dequeue() == "hash-a"
+    assert service.dequeue() == "hash-b"
+    assert service.dequeue() is None
+    assert service.size() == 0
+    assert service.clear() == 0
