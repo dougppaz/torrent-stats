@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 3,
+  "next_id": 6,
   "lessons": [
     {
       "id": "L-001",
@@ -40,6 +40,60 @@
       ],
       "created": "2026-12-05T12:54:11Z",
       "last_seen": "2026-12-05T12:54:11Z"
+    },
+    {
+      "id": "L-003",
+      "key": "weak_test::an idempotent ensure that decides from name plus ddoc must also compare the stored definition fields and type before adopting it on drift delete and recreate under a warning",
+      "text": "An idempotent ensure that decides from name plus ddoc must also compare the stored definition (fields and type) before adopting it; on drift delete and recreate under a warning",
+      "signal": "weak_test",
+      "scope": "db",
+      "status": "candidate",
+      "features": [
+        "couchdb-mango-indexes"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C4 findings table in .specs/features/couchdb-mango-indexes/verification.md (db)"
+      ],
+      "created": "2026-12-05T16:24:32Z",
+      "last_seen": "2026-12-05T16:24:32Z"
+    },
+    {
+      "id": "L-004",
+      "key": "weak_test::a test asserting a swallowed failure is logged must pin the log level that the criterion names not only the message text",
+      "text": "A test asserting a swallowed failure is logged must pin the log level that the criterion names, not only the message text",
+      "signal": "weak_test",
+      "scope": "checks",
+      "status": "candidate",
+      "features": [
+        "couchdb-mango-indexes"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C5 findings table in .specs/features/couchdb-mango-indexes/verification.md (checks)"
+      ],
+      "created": "2026-12-05T16:24:32Z",
+      "last_seen": "2026-12-05T16:24:32Z"
+    },
+    {
+      "id": "L-005",
+      "key": "spec_precision_gap::write couchdb api paths from a live probe not from memory the mango index delete path is db index ddoc json name which memory names wrongly",
+      "text": "Write CouchDB API paths from a live probe, not from memory; the Mango index delete path is /db/_index/ddoc/json/name, which memory names wrongly",
+      "signal": "spec_precision_gap",
+      "scope": "specs",
+      "status": "candidate",
+      "features": [
+        "couchdb-mango-indexes"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "plan.md Landing note in .specs/features/couchdb-mango-indexes (specs)"
+      ],
+      "created": "2026-12-05T16:24:32Z",
+      "last_seen": "2026-12-05T16:24:32Z"
     }
   ]
 }
