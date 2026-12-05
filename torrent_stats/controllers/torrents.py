@@ -43,9 +43,6 @@ class TorrentController:
 
         torrent, _ = self.torrent_repository.get_or_create(hash)
 
-        # Enqueue info_hash into Redis Sorted Set queue for asynchronous task reconciliation
-        self.task_queue_service.enqueue(hash)
-
         combined_trackers = set(trackers_settings.default_trackers)
         if trackers is not None:
             combined_trackers.update(trackers)
@@ -57,6 +54,9 @@ class TorrentController:
                 if tr not in existing_tracker_urls:
                     self.tracker_stats_repo.get_or_create(hash, tr)
             existing_tracker_docs = self.tracker_stats_repo.find_by_info_hash(hash)
+
+        # Enqueue after tracker documents exist so the background reconciler sees them
+        self.task_queue_service.enqueue(hash)
 
         active_tasks = self.task_repository.find_by_info_hash(hash)
 
