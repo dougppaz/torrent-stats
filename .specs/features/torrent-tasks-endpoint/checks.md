@@ -1,7 +1,7 @@
 # Torrent Tasks Endpoint checks
 
 Build: `poetry run ruff check torrent_stats/`; `poetry run ruff format --check torrent_stats/`; `poetry run mypy torrent_stats/`
-Run api: `poetry run pytest tests/test_api_torrents.py -v`
+Run api: `poetry run pytest tests/test_api_torrents.py -v --no-cov`
 Plan: `.specs/features/torrent-tasks-endpoint/plan.md`
 
 2 routes in 1 slice · 1 one-way door · 0 open, of which 0 block
