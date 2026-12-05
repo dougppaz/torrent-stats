@@ -113,16 +113,17 @@ T2 -> T3
 
 **Done when**:
 
-- [ ] If no `scrape_torrent` task exists, creates a new `TaskDocument(info_hash=info_hash, task_type="scrape_torrent", status="pending")`
-- [ ] If a `completed` `scrape_torrent` task exists, does nothing
-- [ ] If an expired `failed` task exists (`elapsed >= worker_scrape_torrent_failure_cooldown_seconds`), deletes the old task and saves a new `pending` task
-- [ ] If an expired `claimed` task exists (`now >= lease_expires_at` or `elapsed >= worker_task_lease_seconds`), deletes the old task and saves a new `pending` task
-- [ ] If a task is `claimed` within lease, `scraping`, `pending`, or `failed` within cooldown, does nothing
-- [ ] Unit tests pass in `tests/test_task_reconciler.py`
-- [ ] Gate check passes: `poetry run pytest tests/test_task_reconciler.py`
+- [x] If no `scrape_torrent` task exists, creates a new `TaskDocument(info_hash=info_hash, task_type="scrape_torrent", status="pending")`
+- [x] If a `completed` `scrape_torrent` task exists, does nothing
+- [x] If an expired `failed` task exists (`elapsed >= worker_scrape_torrent_failure_cooldown_seconds`), deletes the old task and saves a new `pending` task
+- [x] If an expired `claimed` task exists (`now >= lease_expires_at` or `elapsed >= worker_task_lease_seconds`), deletes the old task and saves a new `pending` task
+- [x] If a task is `claimed` within lease, `scraping`, `pending`, or `failed` within cooldown, does nothing
+- [x] Unit tests pass in `tests/test_task_reconciler.py`
+- [x] Gate check passes: `poetry run pytest tests/test_task_reconciler.py`
 
 **Tests**: unit
 **Gate**: quick
+**Status**: done
 
 ---
 
@@ -157,4 +158,7 @@ The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
 **Dispatched:** none
-**Walked:** none
+**Walked:** none - no screen in this feature (no criterion cites a capture)
+**Notes:** the tests that asserted the old in-place reset (`test_reconcile_resets_failed_scrape_torrent_after_cooldown`,
+`test_reconcile_resets_latest_failed_scrape_torrent`) were replaced by spec-derived delete/recreate tests under S1 AC 2,
+which the approved plan names as the defect being fixed.

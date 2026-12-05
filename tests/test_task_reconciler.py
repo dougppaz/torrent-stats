@@ -50,6 +50,8 @@ def test_reconcile_creates_missing_tasks():
     assert stats_task.info_hash == HASH
     assert stats_task.status == "pending"
     assert stats_task.tracker_url == TRACKER
+    assert torrent_task.id != ""
+    task_repo.delete.assert_not_called()
 
 
 def test_reconcile_torrent_not_found():
@@ -97,7 +99,23 @@ def test_reconcile_does_not_duplicate_active_or_completed_tasks():
     task_repo.save.assert_not_called()
 
 
-def test_reconcile_resets_failed_scrape_torrent_after_cooldown():
+def _deleted_ids(task_repo: MagicMock) -> list[str]:
+    return [call.args[0] for call in task_repo.delete.call_args_list]
+
+
+def test_reconcile_does_not_delete_when_task_is_missing():
+    service, task_repo = _build_service()
+
+    service.reconcile(HASH)
+
+    saved = _saved_tasks(task_repo)
+    assert len(saved) == 1
+    assert saved[0].task_type == "scrape_torrent"
+    assert saved[0].status == "pending"
+    task_repo.delete.assert_not_called()
+
+
+def test_reconcile_deletes_and_recreates_failed_scrape_torrent_after_cooldown():
     cooldown = worker_settings.worker_scrape_torrent_failure_cooldown_seconds
     failed = TaskDocument(
         _id="task-failed",
@@ -105,18 +123,20 @@ def test_reconcile_resets_failed_scrape_torrent_after_cooldown():
         task_type="scrape_torrent",
         status="failed",
         error_message="boom",
-        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown + 60),
+        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown + 1),
     )
     service, task_repo = _build_service(tasks=[failed])
 
     service.reconcile(HASH)
 
+    assert _deleted_ids(task_repo) == ["task-failed"]
     saved = _saved_tasks(task_repo)
     assert len(saved) == 1
-    assert saved[0].id == "task-failed"
+    assert saved[0].id != "task-failed"
+    assert saved[0].info_hash == HASH
+    assert saved[0].task_type == "scrape_torrent"
     assert saved[0].status == "pending"
     assert saved[0].error_message is None
-    assert saved[0].updated_at is not None
 
 
 def test_reconcile_keeps_failed_scrape_torrent_within_cooldown():
@@ -125,13 +145,14 @@ def test_reconcile_keeps_failed_scrape_torrent_within_cooldown():
         info_hash=HASH,
         task_type="scrape_torrent",
         status="failed",
-        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown - 60),
+        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown - 1),
     )
     service, task_repo = _build_service(tasks=[failed])
 
     service.reconcile(HASH)
 
     task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
 
 
 def test_reconcile_keeps_failed_scrape_torrent_without_attempt_timestamp():
@@ -146,9 +167,10 @@ def test_reconcile_keeps_failed_scrape_torrent_without_attempt_timestamp():
     service.reconcile(HASH)
 
     task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
 
 
-def test_reconcile_resets_latest_failed_scrape_torrent():
+def test_reconcile_deletes_every_expired_failed_scrape_torrent():
     cooldown = worker_settings.worker_scrape_torrent_failure_cooldown_seconds
     expired = datetime.now(UTC) - timedelta(seconds=cooldown + 60)
     older = TaskDocument(
@@ -171,9 +193,144 @@ def test_reconcile_resets_latest_failed_scrape_torrent():
 
     service.reconcile(HASH)
 
+    assert sorted(_deleted_ids(task_repo)) == ["task-newer", "task-older"]
     saved = _saved_tasks(task_repo)
     assert len(saved) == 1
-    assert saved[0].id == "task-newer"
+    assert saved[0].id not in ("task-newer", "task-older")
+    assert saved[0].status == "pending"
+
+
+def test_reconcile_deletes_and_recreates_claimed_scrape_torrent_after_lease_expiry():
+    claimed = TaskDocument(
+        _id="task-claimed",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="claimed",
+        claimed_at=datetime.now(UTC) - timedelta(seconds=310),
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=10),
+    )
+    service, task_repo = _build_service(tasks=[claimed])
+
+    service.reconcile(HASH)
+
+    assert _deleted_ids(task_repo) == ["task-claimed"]
+    saved = _saved_tasks(task_repo)
+    assert len(saved) == 1
+    assert saved[0].id != "task-claimed"
+    assert saved[0].info_hash == HASH
+    assert saved[0].task_type == "scrape_torrent"
+    assert saved[0].status == "pending"
+
+
+def test_reconcile_keeps_claimed_scrape_torrent_within_lease():
+    claimed = TaskDocument(
+        _id="task-claimed",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="claimed",
+        claimed_at=datetime.now(UTC) - timedelta(seconds=240),
+        lease_expires_at=datetime.now(UTC) + timedelta(seconds=60),
+    )
+    service, task_repo = _build_service(tasks=[claimed])
+
+    service.reconcile(HASH)
+
+    task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
+
+
+def test_reconcile_deletes_claimed_scrape_torrent_past_claimed_at_lease():
+    lease = worker_settings.worker_task_lease_seconds
+    claimed = TaskDocument(
+        _id="task-claimed",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="claimed",
+        claimed_at=datetime.now(UTC) - timedelta(seconds=lease + 1),
+    )
+    service, task_repo = _build_service(tasks=[claimed])
+
+    service.reconcile(HASH)
+
+    assert _deleted_ids(task_repo) == ["task-claimed"]
+    saved = _saved_tasks(task_repo)
+    assert len(saved) == 1
+    assert saved[0].status == "pending"
+
+
+def test_reconcile_keeps_claimed_scrape_torrent_without_lease_timestamps():
+    claimed = TaskDocument(
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="claimed",
+        claimed_at=None,
+        lease_expires_at=None,
+    )
+    service, task_repo = _build_service(tasks=[claimed])
+
+    service.reconcile(HASH)
+
+    task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
+
+
+def test_reconcile_preserves_pending_and_scraping_scrape_torrent():
+    pending = TaskDocument(
+        _id="task-pending",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    scraping = TaskDocument(
+        _id="task-scraping",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="scraping",
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=10),
+    )
+    service, task_repo = _build_service(tasks=[pending, scraping])
+
+    service.reconcile(HASH)
+
+    task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
+
+
+def test_reconcile_preserves_completed_scrape_torrent():
+    completed_torrent = TaskDocument(
+        _id="task-done",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="completed",
+        last_attempt_at=datetime.now(UTC) - timedelta(days=30),
+    )
+    service, task_repo = _build_service(tasks=[completed_torrent])
+
+    service.reconcile(HASH)
+
+    task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
+
+
+def test_reconcile_preserves_completed_scrape_torrent_beside_stats():
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    completed_stats = TaskDocument(
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="completed",
+        tracker_url=TRACKER,
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, task_repo = _build_service(
+        tasks=[completed_torrent, completed_stats], trackers=[tracker]
+    )
+
+    service.reconcile(HASH)
+
+    task_repo.save.assert_not_called()
+    task_repo.delete.assert_not_called()
 
 
 def test_reconcile_resets_failed_scrape_stats_after_cooldown():
