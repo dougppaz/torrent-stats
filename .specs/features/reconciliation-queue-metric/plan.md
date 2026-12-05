@@ -1,5 +1,7 @@
 # Reconciliation Queue Size Metric
 
+**Approved**: 2026-12-05 - user: "ok"
+
 > Build this with **tlc-implement**. Every criterion becomes a check with a proof; nothing under
 > the open questions is settled while building.
 
@@ -108,25 +110,15 @@ a failure of one source does not erase the other.
 
 | Assumption | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
-| Metric name | `reconciliation_queue_size` | matches `TaskQueueService.size()` and the repo's "reconciliation queue" vocabulary | n |
-| Labels | none | one queue exists; a label would force every query to carry it | n |
-| Queue source | `TaskQueueService.size()` over `queue_settings.queue_zset_key` | the same key the consumer pops from, already failure-tolerant | n |
-| Redis failure | expose `0.0` and keep the CouchDB families | a scrape must not fail because Redis is down; `0` reads as "no backlog" | n |
-| CouchDB failure | expose the queue size and `torrents_total 0.0` | today both families default to zero together; splitting them keeps each source honest | n |
-| Client lifetime | one `TaskQueueService` built in `BusinessMetricsCollector.__init__` | one client per process instead of one per scrape | n |
-| Test seam | patch `torrent_stats.services.metrics.TaskQueueService` | matches how `tests/test_api_metrics.py` already patches the repositories | n |
+| Metric name | `reconciliation_queue_size` | user confirmed; matches `TaskQueueService.size()` and the repo's "reconciliation queue" vocabulary | y |
+| Labels | none | user confirmed; one queue exists, a label would force every query to carry it | y |
+| Queue source | `TaskQueueService.size()` over `queue_settings.queue_zset_key` | user confirmed; the same key the consumer pops from, already failure-tolerant | y |
+| Redis failure | expose `0.0` and keep the CouchDB families | user confirmed; a scrape must not fail because Redis is down, `0` reads as "no backlog" | y |
+| CouchDB failure | expose the queue size and `torrents_total 0.0` | user confirmed; splitting the `try` keeps each source honest instead of zeroing both | y |
+| Client lifetime | one `TaskQueueService` built in `BusinessMetricsCollector.__init__` | user confirmed; one client per process instead of one per scrape | y |
+| Test seam | patch the queue's `zcard` on `redis.Redis`, and `TaskQueueService` for the lifetime test | user confirmed; keeps `GET /metrics` deterministic without a live Redis | y |
 
-**Open questions (block the build):**
-
-- **Q1 - `blocks`**: metric name. Recommendation `reconciliation_queue_size`; alternatives
-  `reconciliation_queue_length`, `task_queue_size`.
-- **Q2 - `blocks`**: labels. Recommendation none; alternative `queue="reconciliation"`.
-- **Q3 - `blocks`**: Redis failure. Recommendation `0.0` exposed, keeping CouchDB families intact;
-  alternative: omit the family when Redis fails.
-- **Q4 - `blocks`**: CouchDB failure. Recommendation split the `try` per source so each family
-  survives the other's failure; alternative: keep one `try` and zero everything.
-- **Q5 - `blocks`**: Redis client lifetime. Recommendation one `TaskQueueService` in the collector's
-  `__init__`; alternative: build it inside `collect()` per scrape.
+**Open questions:** none - all resolved above.
 
 ## Differences from the source
 
