@@ -13,6 +13,7 @@ from torrent_stats.db.repository import (
 )
 from torrent_stats.services.hit_counter import HitCounterService
 from torrent_stats.services.storage import StorageManager
+from torrent_stats.services.task_queue import TaskQueueService
 from torrent_stats.settings import couchdb_settings
 
 
@@ -65,6 +66,10 @@ def get_hit_counter_service() -> HitCounterService:
     return HitCounterService()
 
 
+def get_task_queue_service() -> TaskQueueService:
+    return TaskQueueService()
+
+
 def get_storage_manager() -> StorageManager:
     return StorageManager()
 
@@ -86,6 +91,9 @@ WorkerKeyRepositoryDepends: TypeAlias = Annotated[
 ]
 HitCounterServiceDepends: TypeAlias = Annotated[
     HitCounterService, Depends(get_hit_counter_service)
+]
+TaskQueueServiceDepends: TypeAlias = Annotated[
+    TaskQueueService, Depends(get_task_queue_service)
 ]
 StorageManagerDepends: TypeAlias = Annotated[
     StorageManager, Depends(get_storage_manager)

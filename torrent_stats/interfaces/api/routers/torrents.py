@@ -7,6 +7,7 @@ from torrent_stats.controllers.torrents import TorrentController
 from torrent_stats.interfaces.api.depends import (
     HitCounterServiceDepends,
     StorageManagerDepends,
+    TaskQueueServiceDepends,
     TaskRepositoryDepends,
     TorrentRepositoryDepends,
     TrackerStatsRepositoryDepends,
@@ -22,6 +23,7 @@ def get_torrent_controller(
     tracker_stats_repository: TrackerStatsRepositoryDepends,
     hit_counter: HitCounterServiceDepends,
     storage_manager: StorageManagerDepends,
+    task_queue_service: TaskQueueServiceDepends,
 ) -> TorrentController:
     return TorrentController(
         torrent_repository=torrent_repository,
@@ -29,6 +31,7 @@ def get_torrent_controller(
         tracker_stats_repository=tracker_stats_repository,
         hit_counter=hit_counter,
         storage_manager=storage_manager,
+        task_queue_service=task_queue_service,
     )
 
 
