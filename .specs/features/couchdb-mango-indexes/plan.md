@@ -13,7 +13,7 @@ When this ships, the three selector queries are served by b-tree indexes CouchDB
 
 ## Shape
 
-This reuses `CouchDBClient` (one new ensure method) and the existing per-repository `ensure_*` pattern (`TorrentMetadataRepository.ensure_view_exists`, `TaskRepository.ensure_view_exists`) instead of introducing deployment scripts or a migration tool. The index-creation rules run in `torrent_stats/db`, a layer the pytest suite reaches with the repo's own mocks.
+This reuses `CouchDBClient` (one new ensure method) and the existing per-repository `ensure_*` pattern (`TorrentMetadataRepository.ensure_view_exists`, `TaskRepository.ensure_view_exists`) instead of introducing deployment scripts or a migration tool. The index-creation rules run in `torrent_stats/db`, a layer the pytest suite reaches with the repo's own mocks. `TorrentMetadataRepository.find_by_info_hash` is already index-backed: it reads by `_id = info_hash` on the primary b-tree, so it takes no Mango index (see Out of scope).
 
 1. repository `__init__` -> `ensure_indexes()` (exists, pattern) - computes the index list this repository needs
 2. `ensure_indexes` -> `CouchDBClient.ensure_json_index` (door 1) - lists the bank's `_index`, creates each missing Mango index via POST `_index`, skips existing ones
@@ -86,6 +86,7 @@ Repositories ensure their Mango indexes idempotently, and CouchDB serves the sel
 | Stabilizing `TrackerStatDocument` `_id` (currently `abs(hash(tracker_url))`, salted per Python process) | A one-way door with an existing-data backfill; deferred so this change stays additive |
 | Prefix scans on `_all_docs` instead of Mango indexes | Only viable once the `_id` is stable; same dependency as the row above |
 | Indexes for views (`tasks/claimable`, `tasks/metrics`, `torrents/count`) | Views already have their own b-trees |
+| A Mango index on the torrents bank (`torrent_stats`) | `TorrentMetadataRepository.find_by_info_hash` never reaches `_find`: it looks up the document by `_id = info_hash` through `CouchDBClient.get_doc`, a primary b-tree scan that is already the fastest possible lookup. The bank's only selector is the rare `count_torrents` fallback (`{"info_hash": {"$exists": True}}`) and the live `_explain` picked `by_info_hash` when a probe index existed — equal full-range scan to `_all_docs`, with extra write cost per saved torrent. Adding it would be a redundant index with no read gain |
 
 ## Assumptions
 
