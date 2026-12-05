@@ -67,6 +67,6 @@ Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_nothing_bu
 
 - **Settled mid-build:** none
 - **Dispatched:** Verifier self-verified - no sub-agent tool in this session, `verify.md` run by the author at `HEAD` after the fix pass
-- **Boundary:** not closed
+- **Boundary:** C1-C5 closed at `b0db890`; C6-C8 closed at `aeb0cbc`
 - **Abandoned:** none
 - **Walked:** n/a - no screen
