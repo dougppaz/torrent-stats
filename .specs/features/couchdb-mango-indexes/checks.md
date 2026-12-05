@@ -54,7 +54,7 @@ Proof: `poetry run python scripts/check_indexes.py`
 ## Handoff
 
 - **Settled mid-build:** none
-- **Dispatched:** none yet
+- **Dispatched:** Verifier at `5d36cd7` (no screens sub-agent - no criterion cites a capture)
 - **Boundary:** S1 closed - C1-C6 green at the ensure commit (unit) and the live run 2x green
 - **Abandoned:** one mock-shape first tried for repo unit tests (bind the real `ensure_json_index` logic through a per-repo mocked db) - tests then proved wiring only at one layer each; split into repo wiring tests + client behavior tests
 - **Committed alongside:** `.specs/features/torrent-tasks-endpoint/proofs.md` refresh at `e1cae1b` (stale artifact from the previous feature's final proof run) came inside the boundary commit; it touches no test
