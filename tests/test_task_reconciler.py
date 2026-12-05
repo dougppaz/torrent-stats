@@ -717,3 +717,20 @@ def test_reconcile_emits_no_summary_when_repository_raises(caplog):
         service.reconcile(HASH)
 
     assert _log_messages(caplog, logging.INFO) == []
+
+
+def test_reconcile_emits_no_summary_when_save_raises_mid_pass(caplog):
+    task_repo = MagicMock()
+    task_repo.find_by_info_hash.return_value = []
+    task_repo.save.side_effect = RuntimeError("boom")
+    torrent_repo = MagicMock()
+    torrent_repo.find_by_info_hash.return_value = TorrentMetadata(info_hash=HASH)
+    service = TaskReconcilerService(task_repo, torrent_repo, MagicMock())
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        service.reconcile(HASH)
+
+    assert _log_messages(caplog, logging.INFO) == []

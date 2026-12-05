@@ -26,6 +26,7 @@ Proof: run tests | tests/test_task_reconciler.py::test_reconcile_logs_one_info_r
 
 **C5** - A pass that raises from the repository emits no INFO record and propagates the exception (Assumption: failure path)
 Proof: run tests | tests/test_task_reconciler.py::test_reconcile_emits_no_summary_when_repository_raises PASSED
+Proof: run tests | tests/test_task_reconciler.py::test_reconcile_emits_no_summary_when_save_raises_mid_pass PASSED
 
 ### S2 - Every create and delete decision is visible at DEBUG
 
