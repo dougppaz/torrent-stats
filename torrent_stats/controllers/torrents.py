@@ -58,8 +58,6 @@ class TorrentController:
         # Enqueue after tracker documents exist so the background reconciler sees them
         self.task_queue_service.enqueue(hash)
 
-        active_tasks = self.task_repository.find_by_info_hash(hash)
-
         download_url = None
         if torrent.storage_profile_key and torrent.storage_params:
             download_url = self.storage_manager.get_download_url(
@@ -92,18 +90,18 @@ class TorrentController:
                 )
                 for ts in existing_tracker_docs
             ],
-            tasks=[
-                TaskResponse(
-                    task_id=t.id,
-                    task_type=t.task_type,
-                    status=t.status,
-                    tracker_url=t.tracker_url,
-                    updated_at=t.updated_at
-                    or t.tracker_updated_at
-                    or t.last_attempt_at,
-                    created_at=t.created_at,
-                    error_message=t.error_message,
-                )
-                for t in active_tasks
-            ],
         )
+
+    def get_torrent_tasks(self, hash: str) -> list[TaskResponse]:
+        return [
+            TaskResponse(
+                task_id=t.id,
+                task_type=t.task_type,
+                status=t.status,
+                tracker_url=t.tracker_url,
+                updated_at=t.updated_at or t.tracker_updated_at or t.last_attempt_at,
+                created_at=t.created_at,
+                error_message=t.error_message,
+            )
+            for t in self.task_repository.find_by_info_hash(hash)
+        ]

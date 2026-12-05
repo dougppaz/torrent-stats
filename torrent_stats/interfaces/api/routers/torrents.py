@@ -12,7 +12,7 @@ from torrent_stats.interfaces.api.depends import (
     TorrentRepositoryDepends,
     TrackerStatsRepositoryDepends,
 )
-from torrent_stats.schemas import TorrentDetailResponse, ValidatedInfoHash
+from torrent_stats.schemas import TaskResponse, TorrentDetailResponse, ValidatedInfoHash
 
 router = APIRouter(prefix="/torrents", tags=["torrents"])
 
@@ -52,3 +52,13 @@ def get_torrent(
     record_hit: Annotated[bool, Query(description="Whether to record a hit")] = True,
 ):
     return controller.get_torrent(hash, trackers, record_hit=record_hit)
+
+
+@router.get(
+    "/{hash}/tasks", status_code=status.HTTP_200_OK, response_model=list[TaskResponse]
+)
+def get_torrent_tasks(
+    hash: ValidatedInfoHash,
+    controller: TorrentControllerDepends,
+) -> list[TaskResponse]:
+    return controller.get_torrent_tasks(hash)

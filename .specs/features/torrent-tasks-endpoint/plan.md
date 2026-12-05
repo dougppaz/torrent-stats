@@ -1,6 +1,6 @@
 # Torrent Tasks Endpoint
 
-**Approved**: not yet approved
+**Approved**: 2026-12-05 - user: "siga com a implementacao"
 
 > Build this with **tlc-implement**. Every criterion becomes a check with a proof; nothing under
 > the open questions is settled while building.
