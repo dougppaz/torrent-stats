@@ -19,12 +19,12 @@ from torrent_stats.interfaces.api.routers.worker import router as worker_router
 from torrent_stats.services.metrics import BusinessMetricsCollector
 from torrent_stats.services.task_queue import TaskQueueService
 from torrent_stats.services.task_reconciler import TaskReconcilerService
-from torrent_stats.settings import app_settings, couchdb_settings
+from torrent_stats.settings import app_settings, couchdb_settings, queue_settings
 
 logger = logging.getLogger("torrent_stats.api")
 
-QUEUE_POLL_INTERVAL_SECONDS = 1.0
-QUEUE_ERROR_BACKOFF_SECONDS = 2.0
+QUEUE_POLL_INTERVAL_SECONDS = queue_settings.queue_poll_interval_seconds
+QUEUE_ERROR_BACKOFF_SECONDS = queue_settings.queue_error_backoff_seconds
 
 logging.basicConfig(
     level=getattr(logging, app_settings.log_level.upper(), logging.INFO),
@@ -35,22 +35,32 @@ logging.basicConfig(
 async def reconcile_loop(
     task_queue: TaskQueueService,
     reconciler: TaskReconcilerService,
-    poll_interval: float = QUEUE_POLL_INTERVAL_SECONDS,
-    error_backoff: float = QUEUE_ERROR_BACKOFF_SECONDS,
+    poll_interval: float | None = None,
+    error_backoff: float | None = None,
 ) -> None:
     """Consume queued info hashes and reconcile their tasks until cancelled."""
+    actual_poll = (
+        poll_interval
+        if poll_interval is not None
+        else queue_settings.queue_poll_interval_seconds
+    )
+    actual_backoff = (
+        error_backoff
+        if error_backoff is not None
+        else queue_settings.queue_error_backoff_seconds
+    )
     while True:
         try:
             info_hash = await asyncio.to_thread(task_queue.dequeue)
             if info_hash is None:
-                await asyncio.sleep(poll_interval)
+                await asyncio.sleep(actual_poll)
                 continue
             await asyncio.to_thread(reconciler.reconcile, info_hash)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Error in task reconciliation background loop")
-            await asyncio.sleep(error_backoff)
+            await asyncio.sleep(actual_backoff)
 
 
 @asynccontextmanager

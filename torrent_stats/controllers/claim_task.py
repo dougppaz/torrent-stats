@@ -11,7 +11,7 @@ from torrent_stats.db.repository import (
 )
 from torrent_stats.schemas import TaskClaimResponse
 from torrent_stats.services.hit_counter import HitCounterService
-from torrent_stats.settings import TaskSettings
+from torrent_stats.settings import task_settings
 
 logger = logging.getLogger("torrent_stats.worker")
 
@@ -22,13 +22,11 @@ class TaskClaimController:
         task_repository: TaskRepository,
         torrent_repository: TorrentMetadataRepository,
         tracker_stats_repository: TrackerStatsRepository,
-        task_settings: TaskSettings,
         hit_counter: HitCounterService,
     ) -> None:
         self.task_repo = task_repository
         self.torrent_repo = torrent_repository
         self.tracker_stats_repo = tracker_stats_repository
-        self.task_settings = task_settings
         self.hit_counter = hit_counter
 
     def claim_task(self) -> TaskClaimResponse | None:
@@ -43,9 +41,9 @@ class TaskClaimController:
             # Check failure cooldown
             if task.last_attempt_at and task.status == "failed":
                 cooldown_seconds = (
-                    self.task_settings.tasks_scrape_torrent_failure_cooldown_seconds
+                    task_settings.tasks_scrape_torrent_failure_cooldown_seconds
                     if task.task_type == "scrape_torrent"
-                    else self.task_settings.tasks_scrape_stats_failure_cooldown_seconds
+                    else task_settings.tasks_scrape_stats_failure_cooldown_seconds
                 )
                 if (now - task.last_attempt_at).total_seconds() < cooldown_seconds:
                     logger.debug(
@@ -60,7 +58,7 @@ class TaskClaimController:
                 and task.tracker_url
                 and task.tracker_updated_at is not None
                 and (now - task.tracker_updated_at).total_seconds()
-                < self.task_settings.tasks_scrape_stats_cooldown_seconds
+                < task_settings.tasks_scrape_stats_cooldown_seconds
             ):
                 logger.debug(
                     "Task %s skipped: stats update cooldown active for tracker %s.",
@@ -95,7 +93,7 @@ class TaskClaimController:
             len(candidates),
         )
 
-        lease_expires = now.timestamp() + self.task_settings.tasks_lease_seconds
+        lease_expires = now.timestamp() + task_settings.tasks_lease_seconds
         lease_expires_at = datetime.fromtimestamp(lease_expires, UTC)
         updated = self.task_repo.update_task_status(
             task_id=task.id,

@@ -30,6 +30,15 @@ class RedisSettings(BaseSettings):
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 
+class QueueSettings(BaseSettings):
+    queue_poll_interval_seconds: float = 1.0
+    queue_error_backoff_seconds: float = 2.0
+    queue_zset_key: str = "torrent:queue:zset"
+    queue_redis_url: str = "redis://localhost:6379/0"
+
+    model_config = {"env_file": ".env", "extra": "ignore"}
+
+
 class TaskSettings(BaseSettings):
     tasks_scrape_stats_failure_cooldown_seconds: int = 3 * 3600
     tasks_scrape_torrent_failure_cooldown_seconds: int = 3600
@@ -121,5 +130,6 @@ couchdb_settings = CouchDBSettings()
 redis_settings = RedisSettings()
 worker_settings = WorkerSettings()
 task_settings = TaskSettings()
+queue_settings = QueueSettings()
 trackers_settings = TrackersSettings()
 storage_profiles_settings = StorageProfilesSettings()

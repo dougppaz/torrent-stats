@@ -333,7 +333,7 @@ def test_reconcile_preserves_completed_scrape_torrent_beside_stats():
     task_repo.delete.assert_not_called()
 
 
-def test_reconcile_resets_failed_scrape_stats_after_cooldown():
+def test_reconcile_deletes_and_recreates_failed_scrape_stats_after_cooldown():
     cooldown = task_settings.tasks_scrape_stats_failure_cooldown_seconds
     failed = TaskDocument(
         _id="task-stats",
@@ -353,10 +353,45 @@ def test_reconcile_resets_failed_scrape_stats_after_cooldown():
 
     service.reconcile(HASH)
 
+    assert _deleted_ids(task_repo) == ["task-stats"]
     saved = _saved_tasks(task_repo)
     assert len(saved) == 1
-    assert saved[0].id == "task-stats"
+    assert saved[0].id != "task-stats"
     assert saved[0].status == "pending"
+    assert saved[0].task_type == "scrape_stats"
+    assert saved[0].tracker_url == TRACKER
+
+
+def test_reconcile_prunes_older_duplicate_scrape_stats_tasks():
+    now = datetime.now(UTC)
+    older = TaskDocument(
+        _id="task-stats-old",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url=TRACKER,
+        created_at=now - timedelta(hours=2),
+    )
+    newer = TaskDocument(
+        _id="task-stats-new",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url=TRACKER,
+        created_at=now - timedelta(hours=1),
+    )
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, task_repo = _build_service(
+        tasks=[completed_torrent, older, newer], trackers=[tracker]
+    )
+
+    service.reconcile(HASH)
+
+    assert _deleted_ids(task_repo) == ["task-stats-old"]
+    task_repo.save.assert_not_called()
 
 
 def test_reconcile_keeps_failed_scrape_stats_within_cooldown():

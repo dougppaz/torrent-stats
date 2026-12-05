@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 
 from torrent_stats.db.models import TaskDocument
 from torrent_stats.db.repository import (
@@ -9,7 +8,6 @@ from torrent_stats.db.repository import (
     TorrentMetadataRepository,
     TrackerStatsRepository,
 )
-from torrent_stats.settings import task_settings
 
 logger = logging.getLogger("torrent_stats.worker")
 
@@ -25,25 +23,7 @@ class TaskReconcilerService:
         self.torrent_repo = torrent_repository
         self.tracker_stats_repo = tracker_stats_repository
 
-    def _is_expired(self, task: TaskDocument, now: datetime) -> bool:
-        """A failed scrape_torrent task past its cooldown, or a claimed one past its lease."""
-        if task.status == "failed":
-            if task.last_attempt_at is None:
-                return False
-            return (now - task.last_attempt_at).total_seconds() >= (
-                task_settings.tasks_scrape_torrent_failure_cooldown_seconds
-            )
-        if task.status == "claimed":
-            if task.lease_expires_at is not None:
-                return now >= task.lease_expires_at
-            if task.claimed_at is not None:
-                return (
-                    now - task.claimed_at
-                ).total_seconds() >= task_settings.tasks_lease_seconds
-        return False
-
     def reconcile(self, info_hash: str) -> None:
-        now = datetime.now(UTC)
         torrent = self.torrent_repo.find_by_info_hash(info_hash)
         if not torrent:
             return
@@ -61,7 +41,7 @@ class TaskReconcilerService:
                 )
             )
         elif not any(t.status == "completed" for t in scrape_torrent_tasks):
-            expired = [t for t in scrape_torrent_tasks if self._is_expired(t, now=now)]
+            expired = [t for t in scrape_torrent_tasks if t.is_expired]
             if expired:
                 for task in expired:
                     self.task_repo.delete(task.id)
@@ -91,19 +71,23 @@ class TaskReconcilerService:
                         tracker_url=tr_url,
                     )
                 )
-            else:
-                non_failed_stat = any(
-                    t.status in ("pending", "claimed", "scraping", "completed")
-                    for t in stat_tasks
+                continue
+
+            # Ensure only one task exists per tracker, prune older ones
+            if len(stat_tasks) > 1:
+                stat_tasks.sort(key=lambda x: (x.created_at, x.id), reverse=True)
+                for old_task in stat_tasks[1:]:
+                    self.task_repo.delete(old_task.id)
+                stat_tasks = [stat_tasks[0]]
+
+            current_task = stat_tasks[0]
+            if current_task.status != "completed" and current_task.is_expired:
+                self.task_repo.delete(current_task.id)
+                self.task_repo.save(
+                    TaskDocument(
+                        info_hash=info_hash,
+                        task_type="scrape_stats",
+                        status="pending",
+                        tracker_url=tr_url,
+                    )
                 )
-                if not non_failed_stat:
-                    latest_stat_failed = max(stat_tasks, key=lambda x: x.created_at)
-                    if (
-                        latest_stat_failed.last_attempt_at
-                        and (now - latest_stat_failed.last_attempt_at).total_seconds()
-                        >= task_settings.tasks_scrape_stats_failure_cooldown_seconds
-                    ):
-                        latest_stat_failed.status = "pending"
-                        latest_stat_failed.error_message = None
-                        latest_stat_failed.updated_at = now
-                        self.task_repo.save(latest_stat_failed)

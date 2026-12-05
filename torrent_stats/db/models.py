@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
+from torrent_stats.settings import task_settings
 
 
 class TorrentFile(BaseModel):
@@ -45,6 +46,43 @@ class TaskDocument(BaseModel):
     error_message: str | None = None
     tracker_url: str | None = None
     tracker_updated_at: datetime | None = None
+
+    @computed_field  # type: ignore
+    @property
+    def is_expired(self) -> bool:
+        now = datetime.now(UTC)
+        if self.status == "failed":
+            if self.last_attempt_at is None:
+                return False
+            last_attempt = (
+                self.last_attempt_at
+                if self.last_attempt_at.tzinfo
+                else self.last_attempt_at.replace(tzinfo=UTC)
+            )
+            cooldown = (
+                task_settings.tasks_scrape_torrent_failure_cooldown_seconds
+                if self.task_type == "scrape_torrent"
+                else task_settings.tasks_scrape_stats_failure_cooldown_seconds
+            )
+            return (now - last_attempt).total_seconds() >= cooldown
+        if self.status == "claimed":
+            if self.lease_expires_at is not None:
+                lease_expires = (
+                    self.lease_expires_at
+                    if self.lease_expires_at.tzinfo
+                    else self.lease_expires_at.replace(tzinfo=UTC)
+                )
+                return now >= lease_expires
+            if self.claimed_at is not None:
+                claimed = (
+                    self.claimed_at
+                    if self.claimed_at.tzinfo
+                    else self.claimed_at.replace(tzinfo=UTC)
+                )
+                return (
+                    now - claimed
+                ).total_seconds() >= task_settings.tasks_lease_seconds
+        return False
 
     @model_validator(mode="after")
     def set_id(self) -> TaskDocument:

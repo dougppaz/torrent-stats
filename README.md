@@ -93,6 +93,10 @@ The API service can be configured using the following environment variables (or 
 | `COUCHDB_TASKS_DB_NAME` | `torrent_stats_tasks` | CouchDB tasks database name |
 | `COUCHDB_TRACKERS_DB_NAME` | `torrent_trackers_stats` | CouchDB tracker stats database name |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis connection URL |
+| `QUEUE_REDIS_URL` | `redis://localhost:6379/0` | Dedicated Redis connection URL for the task queue |
+| `QUEUE_ZSET_KEY` | `torrent:queue:zset` | Redis sorted set key for task queueing |
+| `QUEUE_POLL_INTERVAL_SECONDS` | `1.0` | Polling interval in seconds for the background task reconciler loop |
+| `QUEUE_ERROR_BACKOFF_SECONDS` | `2.0` | Backoff delay in seconds on task reconciler loop errors |
 | `TASKS_SCRAPE_STATS_FAILURE_COOLDOWN_SECONDS` | `10800` (3 hours) | Failure cooldown before retrying a failed tracker stats scrape task |
 | `TASKS_SCRAPE_TORRENT_FAILURE_COOLDOWN_SECONDS` | `3600` (1 hour) | Failure cooldown before retrying a failed torrent scrape task |
 | `TASKS_SCRAPE_STATS_COOLDOWN_SECONDS` | `1800` (30 minutes) | Update cooldown before re-scraping tracker stats |

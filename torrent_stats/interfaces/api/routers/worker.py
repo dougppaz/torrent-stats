@@ -33,7 +33,7 @@ from torrent_stats.schemas import (
     TaskFailureRequest,
     ValidatedInfoHash,
 )
-from torrent_stats.settings import task_settings, worker_settings
+from torrent_stats.settings import worker_settings
 
 router = APIRouter(prefix="/worker", tags=["worker"])
 logger = logging.getLogger("torrent_stats.worker")
@@ -69,7 +69,6 @@ def get_task_claim_controller(
         task_repository=task_repository,
         torrent_repository=torrent_repository,
         tracker_stats_repository=tracker_stats_repository,
-        task_settings=task_settings,
         hit_counter=hit_counter,
     )
 
