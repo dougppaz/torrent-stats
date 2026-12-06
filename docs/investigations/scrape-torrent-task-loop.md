@@ -186,3 +186,78 @@ Alfabeticamente, `scrape_stats-…` < `scrape_torrent-…` (`_stats` < `_torse`)
 
 - *continua: seções 4–12*
 
+---
+
+## 4. Fluxo do código na versão analisada
+
+```mermaid
+sequenceDiagram
+    participant U as GET /torrents/{hash}
+    participant Q as fila Redis (zset)
+    participant R as reconcile_loop (por réplica)
+    participant C as POST /worker/tasks/claim
+    participant W as worker Go
+    participant UP as POST /worker/torrents (upload)
+
+    U->>Q: enqueue(info_hash) zadd NX
+    R->>Q: dequeue() zpopmin
+    R->>R: reconcile(hash) → cria pendings se "não vê" na janela de 25
+    C->>C: find_claimable() via VIEW tasks/claimable (sem limit!)
+    C->>C: sort (scrape_torrent primeiro, hits desc, created_at asc)
+    C->>C: update_task_status(claimed, lease=300s)
+    C->>W: TaskClaimResponse
+    W->>W: scrape do torrent (GOT_INFO, timeout 4 min)
+    W->>UP: upload do .torrent
+    UP->>UP: find_by_info_hash (Mango, limit 25!) → completa o que "vê" ou cria phantom
+    Note over UP: tasks presas fora da janela NUNCA completam
+```
+
+Componentes relevantes (arquivo → função):
+
+| Arquivo | Função | Papel no ciclo |
+|---|---|---|
+| `torrent_stats/db/repository.py` | `TaskRepository.find_by_info_hash` | Selector Mango `{"info_hash": hash}` **sem `limit`** → 25 docs |
+| `torrent_stats/db/repository.py` | `TaskRepository.find_claimable` | 3 consultas à **view** `tasks/claimable` (pending + claimed/scraping com lease vencido) — **sem limite de 25** |
+| `torrent_stats/controllers/claim_task.py` | `TaskClaimController.claim_task` | Filtra cooldowns, ordena (scrape_torrent primeiro; hits desc; `created_at` asc), marca `claimed` e devolve trackers |
+| `torrent_stats/controllers/upload_torrent.py` | `TorrentUploadController.upload_torrent` | Salva torrent; procura tasks por `find_by_info_hash`; completa as `scrape_torrent` que "vê" — **ou cria um `completed` novo** ("phantom") se não vir nenhuma |
+| `torrent_stats/controllers/submit_tracker_stats.py` | `TrackerStatsController.submit_stats` | Completa/falha a task `scrape_stats` via `find_by_info_hash` (mesma janela de 25!) |
+| `torrent_stats/services/task_reconciler.py` | `TaskReconcilerService.reconcile` | Recria `scrape_torrent`/`scrape_stats` se "não vê" na janela; dedup de stats por `tracker_url` **dentro da janela** |
+| `torrent_stats/services/task_queue.py` | `TaskQueueService` | zset `torrent:queue:zset`, `zadd NX` / `zpopmin` |
+| `torrent_stats/db/models.py` | `TaskDocument.set_id` | `_id = task-<hash>-<tipo>-[hash(tracker_url)-]uuid4(8)` — id **aleatório** |
+| `torrent_stats/db/models.py` | `TaskDocument.is_expired` | `claimed` "expira" quando o lease de 300 s vence → volta a ser claimable |
+| `worker/tasks/scrape_torrent.go` | `Execute` | scrape → `UploadTorrent` (ACK implícito: **não existe endpoint de ACK**) |
+
+---
+
+## 5. Causa raiz: janela de 25 resultados do Mango (`_find`)
+
+### 5.1. O limite padrão
+
+`TaskRepository.find_by_info_hash` chama `db.find({"selector": {...}})` **sem o campo `limit`**. A documentação do CouchDB (`POST /{db}/_find`) define `limit` com **valor padrão 25**; a biblioteca `couchdb-python` 1.2 repassa a query sem alterações, e o método nunca pagina (mesmo existindo o campo `bookmark` disponível). Resultado: **qualquer consulta por `info_hash` devolve no máximo 25 documentos** — os 25 de menor `_id` (ordem do JSON index `index_tasks/by_info_hash`, desempate por `_id`).
+
+O fallback embutido ("se não vier docs, varre o banco inteiro") só dispara com **0** resultados — a janela parcial (25 docs do "tipo errado") **contorna o fallback** silenciosamente. Pior: no fallback de varredura também não há filtro de limite, mascarando o bug em ambiente de teste com poucos documentos.
+
+### 5.2. Por que a janela é preenchida por `scrape_stats`
+
+Cada infohash tem **1 task `scrape_torrent`** e **1 task `scrape_stats` por tracker**. Os trackers vêm da query string do frontend (`…?trackers=…`, ~25 trackers) somados aos 8 `DEFAULT_TRACKERS` do ambiente — o número de tasks `scrape_stats` por infohash facilmente **ultrapassa 25** (e, com duplicações do reconciler, 38–50). Como `scrape_stats-…` < `scrape_torrent-…` na ordenação lexicográfica dos `_id`, a janela de 25 fica ocupada **exclusivamente** por tasks `scrape_stats` nesses infohashes, independentemente do status delas.
+
+### 5.3. Consequências em cadeia (as três queixas, um só motivo)
+
+**A. Upload não completa as tasks presas → loop de claims.**
+`TorrentUploadController` busca por `find_by_info_hash`; a janela traz só `scrape_stats` → `scrape_tasks == []` → cai no `else` e **cria uma task nova `completed` a cada upload** (os 118 "phantomas" de `d6f3298634b…` com rev=1 e `claimed_at=null`; os 176 de `0d323a3e…`; os 119 de `5c823168…`). As tasks presas em `claimed` (fora da janela) nunca são completadas, expirem o lease de 300 s e voltam a ser claimáveis → o worker re-claima o mesmo `task_id` para sempre. Para infohashes com **menos de 25** stats (`02c84178…`), o upload completa apenas as primeiras por `_id` (4 docs com revs 660–663, `updated_at` idêntico em massa) e deixa as demais em loop — mesmo mecanismo, ponto de corte diferente.
+
+**B. Claim continua "enxergando" as tasks presas → o loop não morre.**
+`find_claimable` consulta a **view** `tasks/claimable` (sem limite de 25): pendings e claimed-lease-vencido aparecem normalmente. É o único componente que vê as tasks presas — e quem as mantém vivas. O sort do claim (`created_at` asc) faz as presas **mais antigas** rotacionarem primeiro, explicando a rotação estável de 4/2 ids por infohash nos logs.
+
+**C. Reconciler recria tasks e multiplica `scrape_stats`.**
+Com a janela só de stats, o reconciler conclui "não existe task `scrape_torrent`" e **recria** a cada reconciliação (`created=1 deleted=0 kept=25` nos logs). O mesmo vale para o dedup de stats (tasks fora da janela não aparecem → nova task é criada; o prune de duplicatas só age no que a janela revela): 21 dos 25 trackers de `d6f3298634b…` com 2 tasks cada; **15.639 pendings `scrape_stats`** no banco inteiro. Detalhe agravante: os `_id` de `scrape_stats`/trackers incluem `abs(hash(tracker_url))` — hash de string do Python, **randomizado por processo** (`PYTHONHASHSEED`), gerando sufixos numéricos diferentes por réplica/restart e tornando o id não-determinístico entre instâncias.
+
+**D. `GET /torrents/{hash}/tasks` fica cego.**
+O endpoint usa a mesma `find_by_info_hash` → devolve só `scrape_stats`. O usuário "não vê a task de scrape_torrent" **exatamente porque o banco tem centenas** — o oposto do aparente.
+
+### 5.4. Por que o upload não é "ACK quebrado do worker"
+
+O protocolo worker→API **não tem endpoint de ACK**: o upload (`POST /worker/torrents`) é o próprio ACK (o handler marca as tasks como `completed`). Os phantomas com `created_at` iguais aos timestamps de sucesso nos logs provam que o upload **chegou** e foi processado — o problema é o que o handler *enxerga* ao completar, não o transporte.
+
+- *continua: seções 6–12*
+
