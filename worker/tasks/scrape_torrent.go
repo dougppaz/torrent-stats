@@ -14,7 +14,13 @@ import (
 
 type ScrapeClient interface {
 	FailTask(taskID, errorMessage string) error
-	UploadTorrent(infoHash, name string, totalSize int64, torrentFileBytes []byte, files []TorrentFilePayload) error
+	UploadTorrent(
+		infoHash, name string,
+		totalSize int64,
+		torrentFileBytes []byte,
+		files []TorrentFilePayload,
+		taskID string,
+	) error
 }
 
 type TorrentFilePayload struct {
@@ -103,7 +109,14 @@ func (h *ScrapeTorrentHandler) Execute(taskID, infoHash string, trackers []strin
 		return fmt.Errorf("%s", errMsg)
 	}
 
-	if err := h.client.UploadTorrent(infoHash, name, totalSize, metaBuf.Bytes(), files); err != nil {
+	if err := h.client.UploadTorrent(
+		infoHash,
+		name,
+		totalSize,
+		metaBuf.Bytes(),
+		files,
+		taskID,
+	); err != nil {
 		errMsg := fmt.Sprintf("failed to upload torrent: %v", err)
 		log.Printf("[ERROR] %s", errMsg)
 		_ = h.client.FailTask(taskID, errMsg)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 from torrent_stats.db.repository import (
@@ -8,6 +9,8 @@ from torrent_stats.db.repository import (
     TrackerStatsRepository,
     WorkerKeyRepository,
 )
+
+HASH_WITH_TASKS = "ffffffffffffffffffffffffffffffffffffffff"
 
 
 def test_torrent_metadata_repository_count_torrents():
@@ -129,25 +132,119 @@ def test_task_repository_count_by_type_and_status():
     assert fallback_counts == {("scrape_stats", "completed"): 1}
 
 
+def test_task_repository_find_by_info_hash_pages_every_row_beyond_25():
+    mock_client = MagicMock()
+    docs = [
+        {
+            "_id": f"task-{HASH_WITH_TASKS}-scrape_stats-{i:04d}-aaaabbbb",
+            "info_hash": HASH_WITH_TASKS,
+            "task_type": "scrape_stats",
+            "status": "pending",
+            "tracker_url": f"udp://tracker-{i}:80",
+        }
+        for i in range(30)
+    ]
+    docs += [
+        {
+            "_id": f"task-{HASH_WITH_TASKS}-scrape_torrent-{suffix}",
+            "info_hash": HASH_WITH_TASKS,
+            "task_type": "scrape_torrent",
+            "status": status,
+        }
+        for suffix, status in (
+            ("aabbccdd", "completed"),
+            ("eeff0011", "claimed"),
+            ("2233ed4f", "pending"),
+        )
+    ]
+    mock_client.list_by_prefix.return_value = docs
+    repo = TaskRepository(client=mock_client)
+
+    tasks = repo.find_by_info_hash(HASH_WITH_TASKS)
+
+    assert len(tasks) == 33
+    assert [t.task_type for t in tasks].count("scrape_torrent") == 3
+    mock_client.list_by_prefix.assert_called_once_with(f"task-{HASH_WITH_TASKS}-")
+    mock_client.find_by_selector.assert_not_called()
+
+
+def test_task_repository_find_by_info_hash_empty_without_full_scan():
+    mock_client = MagicMock()
+    mock_client.list_by_prefix.return_value = []
+    repo = TaskRepository(client=mock_client)
+
+    tasks = repo.find_by_info_hash(HASH_WITH_TASKS)
+
+    assert tasks == []
+    mock_client.list_by_prefix.assert_called_once_with(f"task-{HASH_WITH_TASKS}-")
+    mock_client.find_by_selector.assert_not_called()
+
+
+def test_find_claimable_ranges_exclude_completed_status():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+
+    claimed_leaked = {"_id": "t-claimed", "info_hash": "abc", "status": "claimed"}
+
+    def fake_view(name, startkey=None, endkey=None, include_docs=True):
+        row_ok = MagicMock()
+        row_ok.doc = {"_id": "t-1", "info_hash": "abc", "status": "pending"}
+        row_done = MagicMock()
+        row_done.doc = {
+            "_id": "t-done",
+            "info_hash": "abc",
+            "task_type": "scrape_torrent",
+            "status": "completed",
+        }
+        row_claimed = MagicMock()
+        row_claimed.doc = claimed_leaked
+        if startkey[0] == "pending":
+            return [row_ok, row_done]  # completed row leaked into the pending range
+        if startkey[0] == "claimed":
+            return [row_claimed]
+        return []
+
+    mock_db.view.side_effect = fake_view
+    repo = TaskRepository(client=mock_client)
+
+    claimable = repo.find_claimable()
+
+    # the completed row leaked into a claimable range must NOT be returned
+    ids = [t.id for t in claimable]
+    assert ids == ["t-1", "t-claimed"]
+    assert "t-done" not in ids
+    ranges = [c.kwargs["startkey"][0] for c in mock_db.view.call_args_list]
+    assert ranges == ["pending", "claimed", "scraping"]
+    assert "completed" not in ranges
+    # claimed/scraping ranges are bounded by an ISO cutoff parsed close to now
+    endkey = mock_db.view.call_args_list[1].kwargs["endkey"][1]
+    parsed = datetime.fromisoformat(str(endkey))
+    assert (datetime.now(UTC) - parsed).total_seconds() < 1
+
+
 def test_tracker_stats_repository():
     mock_client = MagicMock()
     repo = TrackerStatsRepository(client=mock_client)
-    mock_client.find_by_selector.return_value = [
-        {
+
+    def doc(tracker_url: str = "udp://tracker.com", seeds: int | None = 10) -> dict:
+        return {
             "_id": "tracker-hash1-123",
             "info_hash": "hash1",
-            "tracker_url": "udp://tracker.com",
-            "seeds": 10,
+            "tracker_url": tracker_url,
+            "seeds": seeds,
             "peers": 5,
             "consecutive_failures": 0,
         }
-    ]
+
+    mock_client.list_by_prefix.return_value = [doc()]
     docs = repo.find_by_info_hash("hash1")
     assert len(docs) == 1
     assert docs[0].seeds == 10
+    mock_client.list_by_prefix.assert_called_once_with("tracker-hash1-")
+    mock_client.find_by_selector.assert_not_called()
 
-    mock_client.find_by_selector.return_value = []
-    mock_client.save_doc.return_value = {"id": "tracker-hash1-123", "rev": "1-rev"}
+    mock_client.save_doc.return_value = {"id": "tracker-hash1-123", "rev": "2-rev"}
     updated = repo.update_stats("hash1", "udp://tracker.com", 20, 10)
     assert updated.seeds == 20
     assert updated.consecutive_failures == 0
@@ -156,29 +253,51 @@ def test_tracker_stats_repository():
     assert failed.consecutive_failures == 1
 
 
+def test_tracker_stats_repository_find_by_info_hash_returns_every_row():
+    mock_client = MagicMock()
+    docs = [
+        {
+            "_id": f"tracker-{HASH_WITH_TASKS}-{i}",
+            "info_hash": HASH_WITH_TASKS,
+            "tracker_url": f"udp://tracker-{i}:80",
+            "seeds": i,
+        }
+        for i in range(30)
+    ]
+    mock_client.list_by_prefix.return_value = docs
+    repo = TrackerStatsRepository(client=mock_client)
+
+    found = repo.find_by_info_hash(HASH_WITH_TASKS)
+
+    assert len(found) == 30
+    assert {t.tracker_url for t in found} == {
+        f"udp://tracker-{i}:80" for i in range(30)
+    }
+    mock_client.list_by_prefix.assert_called_once_with(f"tracker-{HASH_WITH_TASKS}-")
+
+
 def test_tracker_stats_repository_get_or_create_and_failures():
     mock_client = MagicMock()
     repo = TrackerStatsRepository(client=mock_client)
-    # Existing
-    mock_client.find_by_selector.return_value = [
-        {
-            "_id": "tracker-hash1-123",
-            "info_hash": "hash1",
-            "tracker_url": "udp://tracker.com",
-            "consecutive_failures": 1,
-        }
-    ]
+    # Existing (matched by fields over the prefixed listing, AD-002)
+    mock_client.list_by_prefix.side_effect = None
+    existing = {
+        "_id": "tracker-hash1-123",
+        "info_hash": "hash1",
+        "tracker_url": "udp://tracker.com",
+        "consecutive_failures": 1,
+    }
+    mock_client.list_by_prefix.return_value = [existing]
     _doc, created = repo.get_or_create("hash1", "udp://tracker.com")
     assert not created
 
     # New
-    mock_client.find_by_selector.return_value = []
+    mock_client.list_by_prefix.return_value = []
     mock_client.save_doc.return_value = {"id": "tracker-hash2-123", "rev": "1-rev"}
     _doc, created = repo.get_or_create("hash2", "udp://tracker.new")
     assert created
 
     # Increment failure new
-    mock_client.find_by_selector.return_value = []
     mock_client.save_doc.return_value = {"id": "tracker-hash3-123", "rev": "1-rev"}
     failed_new = repo.increment_failure("hash3", "udp://tracker.fail")
     assert failed_new.consecutive_failures == 1

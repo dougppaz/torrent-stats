@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "torrent-stats"
-version = "1.4.0-rc11"
+version = "1.4.0-rc12"
 description = "Resolving info hashes into .torrent files, detailed file trees, and live peer/seed stats across trackers."
 authors = ["Douglas Paz <eu@douglaspaz.com>"]
 readme = "README.md"

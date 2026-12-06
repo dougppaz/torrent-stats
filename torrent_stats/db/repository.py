@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
 from torrent_stats.db.client import CouchDBClient
@@ -211,49 +211,28 @@ class TaskRepository(BaseRepository[TaskDocument]):
             return fallback_counts
 
     def find_by_info_hash(self, info_hash: str) -> list[TaskDocument]:
-        docs = self.client.find_by_selector({"info_hash": info_hash})
-        if not docs:
-            db = self.client.get_db()
-            docs = [db.get(doc_id) for doc_id in db if not doc_id.startswith("_")]
-            docs = [d for d in docs if d and d.get("info_hash") == info_hash]
-        return [TaskDocument.model_validate(d) for d in docs if d]
+        docs = self.client.list_by_prefix(f"task-{info_hash}-")
+        return [TaskDocument.model_validate(d) for d in docs]
 
     def find_claimable(self) -> list[TaskDocument]:
         now_iso = datetime.now(UTC).isoformat()
+        claimable_statuses = ("pending", "claimed", "scraping")
         try:
             db = self.client.get_db()
-            docs = []
-
-            res_pending = db.view(
-                "tasks/claimable",
-                startkey=["pending", ""],
-                endkey=["pending", {}],
-                include_docs=True,
-            )
-            for row in res_pending:
-                if row.doc:
-                    docs.append(row.doc)
-
-            res_claimed = db.view(
-                "tasks/claimable",
-                startkey=["claimed", ""],
-                endkey=["claimed", now_iso],
-                include_docs=True,
-            )
-            for row in res_claimed:
-                if row.doc:
-                    docs.append(row.doc)
-
-            res_scraping = db.view(
-                "tasks/claimable",
-                startkey=["scraping", ""],
-                endkey=["scraping", now_iso],
-                include_docs=True,
-            )
-            for row in res_scraping:
-                if row.doc:
-                    docs.append(row.doc)
-
+            docs: list[dict[str, Any]] = []
+            for status in claimable_statuses:
+                endkey: Any = {} if status == "pending" else now_iso
+                res = db.view(
+                    "tasks/claimable",
+                    startkey=[status, ""],
+                    endkey=[status, endkey],
+                    include_docs=True,
+                )
+                for row in res:
+                    # Defensive guard: a completed/failed task must never be
+                    # claimable even if the view index leaks it into a range.
+                    if row.doc and row.doc.get("status") == status:
+                        docs.append(row.doc)
             return [TaskDocument.model_validate(dict(d)) for d in docs]
         except Exception:
             logger.debug(
@@ -261,7 +240,12 @@ class TaskRepository(BaseRepository[TaskDocument]):
             )
             db = self.client.get_db()
             all_docs = [db.get(doc_id) for doc_id in db if not doc_id.startswith("_")]
-            return [TaskDocument.model_validate(d) for d in all_docs if d is not None]
+            fallback = [
+                d
+                for d in all_docs
+                if d is not None and d.get("status") in claimable_statuses
+            ]
+            return [TaskDocument.model_validate(d) for d in fallback]
 
     def update_task_status(
         self,
@@ -303,17 +287,15 @@ class TrackerStatsRepository(BaseRepository[TrackerStatDocument]):
         )
 
     def find_by_info_hash(self, info_hash: str) -> list[TrackerStatDocument]:
-        docs = self.client.find_by_selector({"info_hash": info_hash})
+        docs = self.client.list_by_prefix(f"tracker-{info_hash}-")
         return [TrackerStatDocument.model_validate(doc) for doc in docs]
 
     def find_by_info_hash_and_tracker(
         self, info_hash: str, tracker_url: str
     ) -> TrackerStatDocument | None:
-        docs = self.client.find_by_selector(
-            {"info_hash": info_hash, "tracker_url": tracker_url}
-        )
-        if docs:
-            return TrackerStatDocument.model_validate(docs[0])
+        for doc in self.find_by_info_hash(info_hash):
+            if doc.tracker_url == tracker_url:
+                return doc
         return None
 
     def get_or_create(

@@ -157,6 +157,7 @@ async def upload_torrent(
     storage_profile_key: Annotated[str | None, Form()] = None,
     storage_params: Annotated[str | None, Form()] = None,
     files: Annotated[str | None, Form()] = None,
+    task_id: Annotated[str | None, Form()] = None,
     _: str = Depends(verify_worker_key),
 ):
     return await controller.upload_torrent(
@@ -167,6 +168,7 @@ async def upload_torrent(
         storage_profile_key=storage_profile_key,
         storage_params=storage_params,
         files=files,
+        task_id=task_id,
     )
 
 

@@ -267,6 +267,88 @@ def test_get_torrent_tasks_lists_all_tasks():
     )
 
 
+def test_get_torrent_tasks_returns_every_task_including_scrape_torrent():
+    stats_docs = [
+        TaskDocument(
+            _id=f"task-{VALID_HASH}-scrape_stats-{i:04d}-aaaabbbb",
+            info_hash=VALID_HASH,
+            task_type="scrape_stats",
+            status="pending",
+            tracker_url=f"udp://tracker-{i}:80",
+        )
+        for i in range(30)
+    ]
+    torrent_docs = [
+        TaskDocument(
+            _id=f"task-{VALID_HASH}-scrape_torrent-{suffix}",
+            info_hash=VALID_HASH,
+            task_type="scrape_torrent",
+            status=status,
+        )
+        for suffix, status in (
+            ("aabbccdd", "completed"),
+            ("eeff0011", "claimed"),
+            ("2233ed4f", "pending"),
+        )
+    ]
+    mock_task_repo = MagicMock()
+    mock_task_repo.find_by_info_hash.return_value = stats_docs + torrent_docs
+
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}/tasks")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 33
+    torrent_tasks = [t for t in data if t["task_type"] == "scrape_torrent"]
+    stats_tasks = [t for t in data if t["task_type"] == "scrape_stats"]
+    assert len(torrent_tasks) == 3
+    assert len(stats_tasks) == 30
+    assert {t["status"] for t in torrent_tasks} == {"completed", "claimed", "pending"}
+
+
+def test_get_torrent_lists_every_tracker_stat():
+    mock_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_hit_counter = MagicMock()
+    mock_storage = MagicMock()
+    mock_tracker_repo = MagicMock()
+
+    mock_hit_counter.record_hit.return_value = (7, datetime(2026, 12, 6, tzinfo=UTC))
+    mock_repo.get_or_create.return_value = (TorrentMetadata(info_hash=VALID_HASH), True)
+    mock_tracker_repo.find_by_info_hash.return_value = [
+        TrackerStatDocument(
+            info_hash=VALID_HASH,
+            tracker_url=f"udp://tracker-{i}:80",
+            seeds=i,
+            peers=i * 2,
+        )
+        for i in range(30)
+    ]
+
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_hit_counter_service] = lambda: mock_hit_counter
+    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: mock_tracker_repo
+
+    try:
+        response = client.get(f"/torrents/{VALID_HASH}", params={"record_hit": False})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    tracker_stats = response.json()["tracker_stats"]
+    assert len(tracker_stats) == 30
+    assert {t["tracker_url"] for t in tracker_stats} == {
+        f"udp://tracker-{i}:80" for i in range(30)
+    }
+
+
 def test_get_torrent_tasks_updated_at_precedence():
     mock_task_repo = __import__("unittest.mock").mock.MagicMock()
     mock_task_repo.find_by_info_hash.return_value = [

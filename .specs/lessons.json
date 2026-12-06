@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 6,
+  "next_id": 13,
   "lessons": [
     {
       "id": "L-001",
@@ -94,6 +94,132 @@
       ],
       "created": "2026-12-05T16:24:32Z",
       "last_seen": "2026-12-05T16:24:32Z"
+    },
+    {
+      "id": "L-006",
+      "key": "weak_test::assert every key value field a log criterion names not a subset of them",
+      "text": "Assert every key=value field a log criterion names, not a subset of them",
+      "signal": "weak_test",
+      "scope": "logging",
+      "status": "candidate",
+      "features": [
+        "reconciliation-logging"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C7 (logging)"
+      ],
+      "created": "2026-12-05T17:50:44Z",
+      "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-007",
+      "key": "ac_gap::prove each branch that carries a different field not only the branch beside it",
+      "text": "Prove each branch that carries a different field, not only the branch beside it",
+      "signal": "ac_gap",
+      "scope": "logging",
+      "status": "candidate",
+      "features": [
+        "reconciliation-logging"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C7, Coverage expired recreate task_type (logging)"
+      ],
+      "created": "2026-12-05T17:50:44Z",
+      "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-008",
+      "key": "weak_test::prove a failure path where state is already half written not only before any work",
+      "text": "Prove a failure path where state is already half-written, not only before any work",
+      "signal": "weak_test",
+      "scope": "logging",
+      "status": "candidate",
+      "features": [
+        "reconciliation-logging"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C5 (logging)"
+      ],
+      "created": "2026-12-05T17:50:44Z",
+      "last_seen": "2026-12-05T17:50:44Z"
+    },
+    {
+      "id": "L-009",
+      "key": "weak_test::raise the failure where the code calls the repository not where the client is constructed",
+      "text": "Raise the failure where the code calls the repository, not where the client is constructed",
+      "signal": "weak_test",
+      "scope": "metrics",
+      "status": "candidate",
+      "features": [
+        "reconciliation-queue-metric"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C4 (metrics)"
+      ],
+      "created": "2026-12-05T17:54:04Z",
+      "last_seen": "2026-12-05T17:54:04Z"
+    },
+    {
+      "id": "L-010",
+      "key": "ac_gap::map every literal a landing row fixes to a check or the contract ships unproven",
+      "text": "Map every literal a Landing row fixes to a check, or the contract ships unproven",
+      "signal": "ac_gap",
+      "scope": "metrics",
+      "status": "candidate",
+      "features": [
+        "reconciliation-queue-metric"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md C6, Landing help text (metrics)"
+      ],
+      "created": "2026-12-05T17:54:04Z",
+      "last_seen": "2026-12-05T17:54:04Z"
+    },
+    {
+      "id": "L-011",
+      "key": "weak_test::a guarantee that a state can never be reached again needs the enforcing mechanism in the test not only the indirect structural argument ranges queries assert the rejected value when it leaks through",
+      "text": "A guarantee that a state can never be reached again needs the enforcing mechanism in the test, not only the indirect structural argument (ranges/queries) - assert the rejected value when it leaks through.",
+      "signal": "weak_test",
+      "scope": "backend/tests",
+      "status": "candidate",
+      "features": [
+        "fix-task-claim-loop"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C11 (backend/tests)"
+      ],
+      "created": "2026-12-06T19:41:10Z",
+      "last_seen": "2026-12-06T19:41:10Z"
+    },
+    {
+      "id": "L-012",
+      "key": "spec_deviation::couchdb mango find has a server side default limit of 25 and couchdb python find drops the bookmark any equality lookup that can exceed 25 rows must page e g all docs prefix scan or add an explicit limit",
+      "text": "CouchDB Mango _find has a server-side default limit of 25 and couchdb-python find() drops the bookmark - any equality lookup that can exceed 25 rows must page (e.g. _all_docs prefix scan) or add an explicit limit",
+      "signal": "spec_deviation",
+      "scope": "backend/db",
+      "status": "candidate",
+      "features": [
+        "fix-task-claim-loop"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "SPEC_DEVIATION (backend/db)"
+      ],
+      "created": "2026-12-06T19:41:10Z",
+      "last_seen": "2026-12-06T19:41:10Z"
     }
   ]
 }

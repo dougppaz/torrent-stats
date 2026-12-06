@@ -150,6 +150,54 @@ def test_worker_claim_task_success():
     assert data["trackers"] == ["udp://tracker.test:1337"]
 
 
+def test_claim_response_contains_every_tracker_of_the_hash():
+    mock_worker_key_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo = MagicMock()
+    mock_tracker_stats_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    task = TaskDocument(
+        _id="task-1",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    mock_task_repo.find_claimable.return_value = [task]
+    mock_task_repo.update_task_status.side_effect = lambda *args, **kwargs: task
+    mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
+        info_hash=VALID_HASH
+    )
+    trackers = [
+        TrackerStatDocument(info_hash=VALID_HASH, tracker_url=f"udp://tracker-{i}:80")
+        for i in range(30)
+    ]
+    mock_tracker_stats_repo.find_by_info_hash.return_value = trackers
+
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_torrent_repo
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: (
+        mock_tracker_stats_repo
+    )
+    app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
+        get_hits=lambda h: 0
+    )
+
+    try:
+        response = client.post(
+            "/worker/tasks/claim", headers={"X-Worker-Key": "valid-key"}
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["trackers"]) == 30
+    assert set(data["trackers"]) == {f"udp://tracker-{i}:80" for i in range(30)}
+
+
 def test_worker_claim_task_expired_lease_and_cooldowns():
     mock_worker_key_repo = MagicMock()
     mock_task_repo = MagicMock()
@@ -364,6 +412,198 @@ def test_worker_upload_torrent_full():
     data = response.json()
     assert data["status"] == "success"
     assert data["info_hash"] == VALID_HASH
+
+
+def test_upload_with_invalid_info_hash_returns_422():
+    mock_worker_key_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+
+    try:
+        response = client.post(
+            "/worker/torrents",
+            headers={"X-Worker-Key": "valid-key"},
+            data={
+                "info_hash": "not-a-valid-info-hash",
+                "name": "Broken",
+                "total_size": 1,
+            },
+            files={"torrent_file": ("t.torrent", b"d8:announce...")},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+
+
+def _upload_task_repo(tasks_store: list[TaskDocument]) -> MagicMock:
+    mock_repo = MagicMock()
+
+    def fake_find(info_hash: str) -> list[TaskDocument]:
+        return list(tasks_store)
+
+    def fake_save(doc: TaskDocument) -> TaskDocument:
+        tasks_store.append(doc)
+        return doc
+
+    mock_repo.find_by_info_hash.side_effect = fake_find
+    mock_repo.save.side_effect = fake_save
+    return mock_repo
+
+
+def _upload_overrides(mock_worker_key_repo: MagicMock, mock_task_repo: MagicMock):
+    mock_storage = MagicMock()
+    mock_storage.upload_torrent.return_value = (
+        "ftp",
+        {"file_path": f"{VALID_HASH}.torrent"},
+        f"ftp://server/{VALID_HASH}.torrent",
+    )
+    mock_torrent_repo = MagicMock()
+    mock_torrent_repo.find_by_info_hash.return_value = None
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_torrent_repo
+    app.dependency_overrides[get_storage_manager] = lambda: mock_storage
+
+
+def _post_upload(task_id: str | None = None):
+    payload = {"info_hash": VALID_HASH, "name": "Test Torrent", "total_size": 2048}
+    if task_id is not None and task_id != "":
+        payload["task_id"] = task_id
+    return client.post(
+        "/worker/torrents",
+        headers={"X-Worker-Key": "valid-key"},
+        data=payload,
+        files={"torrent_file": ("test.torrent", b"d8:announce...")},
+    )
+
+
+def test_upload_with_task_id_completes_claimed_task_and_every_other_scrape_torrent():
+    in_flight = TaskDocument(
+        _id="task-inflight",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="claimed",
+        claimed_at=datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC),
+        lease_expires_at=datetime(2026, 12, 6, 12, 5, 0, tzinfo=UTC),
+    )
+    pending = TaskDocument(
+        _id="task-pending",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    failed = TaskDocument(
+        _id="task-failed",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="failed",
+        error_message="boom",
+    )
+    tasks_store = [in_flight, pending, failed]
+    mock_task_repo = _upload_task_repo(tasks_store)
+    mock_worker_key_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    _upload_overrides(mock_worker_key_repo, mock_task_repo)
+
+    try:
+        response = _post_upload(task_id="task-inflight")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "status": "success",
+        "info_hash": VALID_HASH,
+    }
+    mock_task_repo.update_task_status.assert_not_called()
+    assert tasks_store[0].status == "completed"
+    assert tasks_store[1].status == "completed"
+    assert tasks_store[2].status == "completed"
+
+
+def test_upload_with_missing_task_id_still_completes_hash_tasks():
+    pending = TaskDocument(
+        _id="task-pending-2",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    tasks_store = [pending]
+    mock_task_repo = _upload_task_repo(tasks_store)
+    mock_worker_key_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    _upload_overrides(mock_worker_key_repo, mock_task_repo)
+
+    try:
+        response = _post_upload(task_id="task-consolidated-away")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    mock_task_repo.update_task_status.assert_called_once_with(
+        "task-consolidated-away", "completed"
+    )
+    assert tasks_store[0].status == "completed"
+
+
+def test_upload_without_task_id_completes_every_scrape_torrent():
+    claimed = TaskDocument(
+        _id="task-a",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="claimed",
+    )
+    failed = TaskDocument(
+        _id="task-b",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="failed",
+    )
+    tasks_store = [claimed, failed]
+    mock_task_repo = _upload_task_repo(tasks_store)
+    mock_worker_key_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    _upload_overrides(mock_worker_key_repo, mock_task_repo)
+
+    try:
+        response = _post_upload()
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    mock_task_repo.update_task_status.assert_not_called()
+    assert tasks_store[0].status == "completed"
+    assert tasks_store[1].status == "completed"
+
+
+def test_upload_with_no_registered_task_creates_exactly_one_completed():
+    tasks_store: list[TaskDocument] = []
+    mock_task_repo = _upload_task_repo(tasks_store)
+    mock_worker_key_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    _upload_overrides(mock_worker_key_repo, mock_task_repo)
+
+    try:
+        first = _post_upload()
+        second = _post_upload()
+    finally:
+        app.dependency_overrides.clear()
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    created = [t for t in tasks_store if t.status == "completed"]
+    assert len({t.id for t in created}) == 1
 
 
 def test_worker_submit_tracker_stats_and_prune():
