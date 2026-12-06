@@ -150,6 +150,54 @@ def test_worker_claim_task_success():
     assert data["trackers"] == ["udp://tracker.test:1337"]
 
 
+def test_claim_response_contains_every_tracker_of_the_hash():
+    mock_worker_key_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_torrent_repo = MagicMock()
+    mock_tracker_stats_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    task = TaskDocument(
+        _id="task-1",
+        info_hash=VALID_HASH,
+        task_type="scrape_torrent",
+        status="pending",
+    )
+    mock_task_repo.find_claimable.return_value = [task]
+    mock_task_repo.update_task_status.side_effect = lambda *args, **kwargs: task
+    mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
+        info_hash=VALID_HASH
+    )
+    trackers = [
+        TrackerStatDocument(info_hash=VALID_HASH, tracker_url=f"udp://tracker-{i}:80")
+        for i in range(30)
+    ]
+    mock_tracker_stats_repo.find_by_info_hash.return_value = trackers
+
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_torrent_repository] = lambda: mock_torrent_repo
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: (
+        mock_tracker_stats_repo
+    )
+    app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
+        get_hits=lambda h: 0
+    )
+
+    try:
+        response = client.post(
+            "/worker/tasks/claim", headers={"X-Worker-Key": "valid-key"}
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["trackers"]) == 30
+    assert set(data["trackers"]) == {f"udp://tracker-{i}:80" for i in range(30)}
+
+
 def test_worker_claim_task_expired_lease_and_cooldowns():
     mock_worker_key_repo = MagicMock()
     mock_task_repo = MagicMock()
@@ -364,6 +412,30 @@ def test_worker_upload_torrent_full():
     data = response.json()
     assert data["status"] == "success"
     assert data["info_hash"] == VALID_HASH
+
+
+def test_upload_with_invalid_info_hash_returns_422():
+    mock_worker_key_repo = MagicMock()
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+
+    try:
+        response = client.post(
+            "/worker/torrents",
+            headers={"X-Worker-Key": "valid-key"},
+            data={
+                "info_hash": "not-a-valid-info-hash",
+                "name": "Broken",
+                "total_size": 1,
+            },
+            files={"torrent_file": ("t.torrent", b"d8:announce...")},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
 
 
 def test_worker_submit_tracker_stats_and_prune():

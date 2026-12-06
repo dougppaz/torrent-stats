@@ -46,3 +46,47 @@ def test_couchdb_client(mock_server_cls):
     mock_db.find.return_value = [{"_id": "doc1"}]
     found = client.find_by_selector({"name": "test"})
     assert len(found) == 1
+
+
+def test_client_list_by_prefix_returns_every_row_under_prefix():
+    mock_server = MagicMock()
+    mock_db = MagicMock()
+    mock_server.__getitem__.return_value = mock_db
+    with patch("couchdb.Server", return_value=mock_server):
+        client = CouchDBClient(db_name="testdb")
+        row1 = MagicMock()
+        row1.doc = {"_id": "task-abc-1", "info_hash": "abc"}
+        row2 = MagicMock()
+        row2.doc = {"_id": "task-abc-2", "info_hash": "abc"}
+        stale_row = MagicMock()
+        stale_row.doc = None
+        mock_db.view.return_value = [row1, row2, stale_row]
+
+        docs = client.list_by_prefix("task-abc-")
+
+        assert docs == [row1.doc, row2.doc]
+        mock_db.view.assert_called_once_with(
+            "_all_docs",
+            startkey="task-abc-",
+            endkey="task-abc.",
+            include_docs=True,
+        )
+
+
+def test_client_list_by_prefix_generic_prefix_uses_high_endkey():
+    mock_server = MagicMock()
+    mock_db = MagicMock()
+    mock_server.__getitem__.return_value = mock_db
+    with patch("couchdb.Server", return_value=mock_server):
+        client = CouchDBClient(db_name="testdb")
+        mock_db.view.return_value = []
+
+        docs = client.list_by_prefix("worker-key")
+
+        assert docs == []
+        mock_db.view.assert_called_once_with(
+            "_all_docs",
+            startkey="worker-key",
+            endkey="worker-key\uffff",
+            include_docs=True,
+        )

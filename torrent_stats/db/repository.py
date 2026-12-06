@@ -211,12 +211,8 @@ class TaskRepository(BaseRepository[TaskDocument]):
             return fallback_counts
 
     def find_by_info_hash(self, info_hash: str) -> list[TaskDocument]:
-        docs = self.client.find_by_selector({"info_hash": info_hash})
-        if not docs:
-            db = self.client.get_db()
-            docs = [db.get(doc_id) for doc_id in db if not doc_id.startswith("_")]
-            docs = [d for d in docs if d and d.get("info_hash") == info_hash]
-        return [TaskDocument.model_validate(d) for d in docs if d]
+        docs = self.client.list_by_prefix(f"task-{info_hash}-")
+        return [TaskDocument.model_validate(d) for d in docs]
 
     def find_claimable(self) -> list[TaskDocument]:
         now_iso = datetime.now(UTC).isoformat()
@@ -303,17 +299,15 @@ class TrackerStatsRepository(BaseRepository[TrackerStatDocument]):
         )
 
     def find_by_info_hash(self, info_hash: str) -> list[TrackerStatDocument]:
-        docs = self.client.find_by_selector({"info_hash": info_hash})
+        docs = self.client.list_by_prefix(f"tracker-{info_hash}-")
         return [TrackerStatDocument.model_validate(doc) for doc in docs]
 
     def find_by_info_hash_and_tracker(
         self, info_hash: str, tracker_url: str
     ) -> TrackerStatDocument | None:
-        docs = self.client.find_by_selector(
-            {"info_hash": info_hash, "tracker_url": tracker_url}
-        )
-        if docs:
-            return TrackerStatDocument.model_validate(docs[0])
+        for doc in self.find_by_info_hash(info_hash):
+            if doc.tracker_url == tracker_url:
+                return doc
         return None
 
     def get_or_create(
