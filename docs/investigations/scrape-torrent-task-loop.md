@@ -2,7 +2,7 @@
 
 **Data:** 2026-12-06
 **Branch:** `investigate/scrape-torrent-task-loop`
-**Status:** causa raiz identificada — correção proposta na seção [Recomendações](#11-recomendações)
+**Status:** causa raiz identificada — correção proposta na seção [10. Correções propostas](#10-correções-propostas-em-ordem-de-prioridade)
 **Impacto:** alto (desperdício de recursos do worker, bloat de banco, latência do claim e monitoramento enganoso)
 
 ---
@@ -52,13 +52,13 @@ Os mesmos `task_id` são claimados repetidamente a cada ~35 s, sempre terminando
 Padrão observado:
 
 - **4 `task_id` distintos** rotacionam em ciclos de ~5 min (lease) para o infohash `d6f3298634b0a2d7a7ab14a91f233c80cab619c6`;
-- O mesmo comportamento se repete para `02c84178ee9cfd93da58e0462697f71dc3e8d1fb` (2 ids, desde **26 horários antes**) — `346d2a8c` com **236 revisões** e `a901333f` com **233 revisões** (uma revisão por claim);
+- O mesmo comportamento se repete para `02c84178ee9cfd93da58e0462697f71dc3e8d1fb` (2 ids, claimados desde **o dia anterior**) — `346d2a8c` com **236 revisões** e `a901333f` com **233 revisões** (uma revisão por claim);
 - Todos os ciclos terminam em `Successfully scraped and uploaded` — ou seja, o worker considera a tarefa **concluída com sucesso**;
 - Entre ciclos do mesmo infohash, o worker processa outros infohashes (não é um claim em rajada).
 
 ### 1.2. Task `scrape_torrent` não aparece em `GET /torrents/{hash}/tasks`
 
-A resposta do endpoint para o infohash do loop lista **somente** tasks `scrape_torrent` em `pending`... **nenhuma task `scrape_torrent`** — apenas `scrape_stats`. Consulta direta ao banco (Mango com `limit` alto) mostra **172 documentos para o mesmo infohash**, incluindo as 4 tasks em loop.
+A resposta do endpoint para o infohash do loop lista **somente** tasks `scrape_stats` — **nenhuma task `scrape_torrent`**, apesar delas existirem. Consulta direta ao banco (Mango com `limit` alto) mostra **172 documentos para o mesmo infohash**, incluindo as 4 em loop.
 
 ### 1.3. Banco de tasks cresce sem controle
 
@@ -98,7 +98,6 @@ Etapas da investigação:
 
 > Nenhuma credencial foi utilizada ou registrada neste documento; os comandos de verificação da seção [12](#12-apêndice-comandos-de-verificação) usam placeholders.
 
-- *continua: seções 3–12*
 
 ---
 
@@ -141,7 +140,7 @@ Dois padrões novos:
 | Infohash | `scrape_torrent` docs | Padrão |
 |---|---|---|
 | f8bd1bb7 | 32 | 25 stats + pendings em 16:53:46 e 18:13:36 (criados pelo reconciler), claimed 1, completed 5 |
-| 0d323a3e | 208 | **176 completed** (phantomas de upload) + 5 claimed presos + 2 pendings |
+| 0d323a3e | 208 | **176 completed** (fantasmas de upload) + 5 claimed presos + 2 pendings |
 | 5c823168 | 160 | 119 completed + 2 claimed presos + 1 pending |
 
 Os logs das réplicas mostram o reconciler criando a task a cada reconciliação deste hash:
@@ -156,7 +155,7 @@ Os logs das réplicas mostram o reconciler criando a task a cada reconciliação
 ### 3.4. Fila Redis de reconciliação
 
 - `zcard torrent:queue:zset`: entre **36 e 97** membros ao longo da análise (~30 min);
-- Score mais antigo presente: enqueue às 18:20:09, **ainda no zset às 18:56** — membro reconcilado só às **18:57:02** (latência de ~32 min para um hash enfileirado — membro `f1d69077…`, reconciliado no log da réplica 1);
+- Score mais antigo presente: enqueue às 18:20:09, **ainda no zset às 18:56** — membro reconciliado só às **18:57:02** (latência de ~32 min para um hash enfileirado — membro `f1d69077…`, reconciliado no log da réplica 1);
 - Os 5 infohashes em loop aparecem/estavam no zset (`0d323a3e…` e `5c823168…` presentes no momento da coleta) — o fluxo GET `/torrents/{hash}` → enqueue → dequeue → reconcile **funciona**, mas com throughput baixo.
 
 ### 3.5. Latência e saúde da API
@@ -182,9 +181,8 @@ task-…-scrape_stats-1077993727300150181-16f7f53d
 task-…-scrape_stats-3990338763416479961-db22b1e8   ← 25º documento
 ```
 
-Alfabeticamente, `scrape_stats-…` < `scrape_torrent-…` (`_stats` < `_torse`). Com ≥ 25 tasks `scrape_stats` para um infohash, **nenhuma task `scrape_torrent` entra na janela de 25 da consulta Mango**, quaisquer que sejam seus status.
+Alfabeticamente, `scrape_stats-…` < `scrape_torrent-…` (em `scrape_stats`/`scrape_torrent`, a 9ª letra do sufixo `stats` vs `torrent`: `s` < `t`). Com ≥ 25 tasks `scrape_stats` para um infohash, **nenhuma task `scrape_torrent` entra na janela de 25 da consulta Mango**, quaisquer que sejam seus status.
 
-- *continua: seções 4–12*
 
 ---
 
@@ -208,7 +206,7 @@ sequenceDiagram
     C->>W: TaskClaimResponse
     W->>W: scrape do torrent (GOT_INFO, timeout 4 min)
     W->>UP: upload do .torrent
-    UP->>UP: find_by_info_hash (Mango, limit 25!) → completa o que "vê" ou cria phantom
+    UP->>UP: find_by_info_hash (Mango, limit 25!) → completa o que "vê" ou cria fantasma
     Note over UP: tasks presas fora da janela NUNCA completam
 ```
 
@@ -216,10 +214,10 @@ Componentes relevantes (arquivo → função):
 
 | Arquivo | Função | Papel no ciclo |
 |---|---|---|
-| `torrent_stats/db/repository.py` | `TaskRepository.find_by_info_hash` | Selector Mango `{"info_hash": hash}` **sem `limit`** → 25 docs |
+| `torrent_stats/db/repository.py` | `TaskRepository.find_by_info_hash` | Seletor Mango `{"info_hash": hash}` **sem `limit`** → 25 docs |
 | `torrent_stats/db/repository.py` | `TaskRepository.find_claimable` | 3 consultas à **view** `tasks/claimable` (pending + claimed/scraping com lease vencido) — **sem limite de 25** |
 | `torrent_stats/controllers/claim_task.py` | `TaskClaimController.claim_task` | Filtra cooldowns, ordena (scrape_torrent primeiro; hits desc; `created_at` asc), marca `claimed` e devolve trackers |
-| `torrent_stats/controllers/upload_torrent.py` | `TorrentUploadController.upload_torrent` | Salva torrent; procura tasks por `find_by_info_hash`; completa as `scrape_torrent` que "vê" — **ou cria um `completed` novo** ("phantom") se não vir nenhuma |
+| `torrent_stats/controllers/upload_torrent.py` | `TorrentUploadController.upload_torrent` | Salva torrent; procura tasks por `find_by_info_hash`; completa as `scrape_torrent` que "vê" — **ou cria um `completed` novo** ("fantasma") se não vir nenhuma |
 | `torrent_stats/controllers/submit_tracker_stats.py` | `TrackerStatsController.submit_stats` | Completa/falha a task `scrape_stats` via `find_by_info_hash` (mesma janela de 25!) |
 | `torrent_stats/services/task_reconciler.py` | `TaskReconcilerService.reconcile` | Recria `scrape_torrent`/`scrape_stats` se "não vê" na janela; dedup de stats por `tracker_url` **dentro da janela** |
 | `torrent_stats/services/task_queue.py` | `TaskQueueService` | zset `torrent:queue:zset`, `zadd NX` / `zpopmin` |
@@ -235,7 +233,7 @@ Componentes relevantes (arquivo → função):
 
 `TaskRepository.find_by_info_hash` chama `db.find({"selector": {...}})` **sem o campo `limit`**. A documentação do CouchDB (`POST /{db}/_find`) define `limit` com **valor padrão 25**; a biblioteca `couchdb-python` 1.2 repassa a query sem alterações, e o método nunca pagina (mesmo existindo o campo `bookmark` disponível). Resultado: **qualquer consulta por `info_hash` devolve no máximo 25 documentos** — os 25 de menor `_id` (ordem do JSON index `index_tasks/by_info_hash`, desempate por `_id`).
 
-O fallback embutido ("se não vier docs, varre o banco inteiro") só dispara com **0** resultados — a janela parcial (25 docs do "tipo errado") **contorna o fallback** silenciosamente. Pior: no fallback de varredura também não há filtro de limite, mascarando o bug em ambiente de teste com poucos documentos.
+O fallback embutido ("se não vier docs, varre o banco inteiro") só dispara com **0** resultados — a janela parcial (25 docs do "tipo errado") **contorna o fallback** silenciosamente. Em ambientes de teste com poucos documentos (todos < 25 por infohash), a Mango devolve tudo — o bug é invisível.
 
 ### 5.2. Por que a janela é preenchida por `scrape_stats`
 
@@ -244,7 +242,7 @@ Cada infohash tem **1 task `scrape_torrent`** e **1 task `scrape_stats` por trac
 ### 5.3. Consequências em cadeia (as três queixas, um só motivo)
 
 **A. Upload não completa as tasks presas → loop de claims.**
-`TorrentUploadController` busca por `find_by_info_hash`; a janela traz só `scrape_stats` → `scrape_tasks == []` → cai no `else` e **cria uma task nova `completed` a cada upload** (os 118 "phantomas" de `d6f3298634b…` com rev=1 e `claimed_at=null`; os 176 de `0d323a3e…`; os 119 de `5c823168…`). As tasks presas em `claimed` (fora da janela) nunca são completadas, expirem o lease de 300 s e voltam a ser claimáveis → o worker re-claima o mesmo `task_id` para sempre. Para infohashes com **menos de 25** stats (`02c84178…`), o upload completa apenas as primeiras por `_id` (4 docs com revs 660–663, `updated_at` idêntico em massa) e deixa as demais em loop — mesmo mecanismo, ponto de corte diferente.
+`TorrentUploadController` busca por `find_by_info_hash`; a janela traz só `scrape_stats` → `scrape_tasks == []` → cai no `else` e **cria uma task nova `completed` a cada upload** (os 118 "fantasmas" de `d6f3298634b…` com rev=1 e `claimed_at=null`; os 176 de `0d323a3e…`; os 119 de `5c823168…`). As tasks presas em `claimed` (fora da janela) nunca são completadas; quando o lease de 300 s expira, voltam a ser claimáveis → o worker re-claima o mesmo `task_id` para sempre. Para infohashes com **menos de 25** stats (`02c84178…`), o upload completa apenas as primeiras por `_id` (4 docs com revs 660–663, `updated_at` idêntico em massa) e deixa as demais em loop — mesmo mecanismo, ponto de corte diferente.
 
 **B. Claim continua "enxergando" as tasks presas → o loop não morre.**
 `find_claimable` consulta a **view** `tasks/claimable` (sem limite de 25): pendings e claimed-lease-vencido aparecem normalmente. É o único componente que vê as tasks presas — e quem as mantém vivas. O sort do claim (`created_at` asc) faz as presas **mais antigas** rotacionarem primeiro, explicando a rotação estável de 4/2 ids por infohash nos logs.
@@ -257,9 +255,8 @@ O endpoint usa a mesma `find_by_info_hash` → devolve só `scrape_stats`. O usu
 
 ### 5.4. Por que o upload não é "ACK quebrado do worker"
 
-O protocolo worker→API **não tem endpoint de ACK**: o upload (`POST /worker/torrents`) é o próprio ACK (o handler marca as tasks como `completed`). Os phantomas com `created_at` iguais aos timestamps de sucesso nos logs provam que o upload **chegou** e foi processado — o problema é o que o handler *enxerga* ao completar, não o transporte.
+O protocolo worker→API **não tem endpoint de ACK**: o upload (`POST /worker/torrents`) é o próprio ACK (o handler marca as tasks como `completed`). Os fantasmas com `created_at` iguais aos timestamps de sucesso nos logs provam que o upload **chegou** e foi processado — o problema é o que o handler *enxerga* ao completar, não o transporte.
 
-- *continua: seções 6–12*
 
 ---
 
@@ -269,11 +266,11 @@ Cross-check entre logs do worker (fornecidos), logs da API e banco, para `d6f329
 
 | Hora (log worker) | Evento | Estado no banco após evento |
 |---|---|---|
-| 12:44:10/11 | reconciler (réplica 1/2) cria `8e6dfdce` e `f7160f3d` (pending) | 2 tasks pending |
+| 12:44:10/11 | reconciler cria `8e6dfdce` (12:44:10) e `f7160f3d` (12:44:11) — provavelmente por réplicas diferentes | 2 tasks pending |
 | 12:44+ | worker claima → `claimed` (lease 5 min) | — |
 | 13:22:34 | reconciler recria `ffaffcbb` (+ `27ed934f`) pois "não vê" nada na janela | 4 tasks, todas já em claimed/pending |
-| 14:23:34–18:52:19 | 118 uploads → 118 phantomas `completed` rev=1 | tasks presas intocadas |
-| ~18:28:28 | upload OK → phantom `b2ce773b` | — |
+| 14:23:34–18:52:19 | 118 uploads → 118 fantasmas `completed` rev=1 | tasks presas intocadas |
+| ~18:28:28 | upload OK → fantasma `b2ce773b` | — |
 | 18:29:01 | claim `f7160f3d` (lease vencido desde 18:28:28) | rev+1 |
 | 18:29:37 | claim `ffaffcbb` (lease de 18:24:xx vencido) | rev+1 |
 | 18:32:59 | claim `8e6dfdce` (lease vencido) | rev+1 |
@@ -285,7 +282,7 @@ Regras do ciclo:
 1. **Claim só acontece quando o lease de 300 s vence** — por isso 4 tasks alternam com ~5 min de espaçamento por task, ocupando o worker continuamente (vários infohashes em loop somadas);
 2. **Nada completa a task presa**: o upload olha a janela de 25 e não a vê;
 3. **O reconciler não a apaga nem a renova**: também não a vê; e não recria `pending` (a branch `elif` exige ver as tasks na janela);
-4. **O worker SEMPRE responde com sucesso** (scrape é barato pós-metadata-existente), então não há falha que dispare cooldown/failure — os únicos `failed` de `scrape_torrent` (40 no banco) vieram de erros reais de rede.
+4. **O worker SEMPRE responde com sucesso** (scrape é barato pós-metadata já obtida), então não há falha que dispare cooldown/failure — os poucos `failed` de `scrape_torrent` (40 no banco) vieram de erros reais de rede/upload.
 
 ---
 
@@ -293,14 +290,14 @@ Regras do ciclo:
 
 | # | Hipótese | Veredito | Evidência |
 |---|---|---|---|
-| 1 | Worker não faz ACK / resposta do upload falha | **Descartada** | Upload é o ACK; phantomas rev=1 com `created_at` == timestamp de sucesso nos logs |
-| 2 | Lease (300 s) menor que o scrape (4 min) → duais claims simultâneos | **Descartada como causa** | Scrapes observados de 2–12 s ≪ 300 s; re-claims ocorrem após expiração natural, nunca em paralelo |
+| 1 | Worker não faz ACK / resposta do upload falha | **Descartada** | Upload é o ACK; fantasmas rev=1 com `created_at` == timestamp de sucesso nos logs |
+| 2 | Lease (300 s) menor que o scrape (4 min) → claims simultâneos duplicados | **Descartada como causa** | Scrapes observados de 2–12 s ≪ 300 s; re-claims ocorrem após expiração natural, nunca em paralelo |
 | 3 | Cooldowns de falha não respeitados | **Irrelevante** | Tasks presas estão em `claimed`, não `failed`; cooldowns não se aplicam |
 | 4 | Fila Redis travada / reconcile loop morto | **Descartada** | Loops vivos nas 2 réplicas (logs até o fim da janela), zpopmin drenando (97→36–42 membros durante a análise) |
-| 5 | Bug de concorrência entre 2 réplicas (dup re-claim / dup creation) | **Agravante, não causa** | 2 loops de reconciliação + 2 processos com `PYTHONHASHSEED` diferente geram sufixos de id distintos (ids de stats duplicados entre réplacas: 12:44:10/11); o ciclo fundamental existe com 1 réplica só (window de 25) |
-| 6 | View `tasks/claimable` com índice desatulado retornando docs inválidos | **Descartada** | A view retornar docs presas é correto dado o estado delas (`claimed` com lease vencido) |
+| 5 | Bug de concorrência entre 2 réplicas (dup re-claim / dup creation) | **Agravante, não causa** | 2 loops de reconciliação + 2 processos com `PYTHONHASHSEED` diferente geram sufixos de id distintos (ids de stats duplicados entre réplicas: 12:44:10/11); o ciclo fundamental existe com 1 réplica só (janela de 25) |
+| 6 | View `tasks/claimable` com índice desatualizado retornando docs inválidos | **Descartada** | A view retornar as tasks presas é correto dado o estado delas (`claimed` com lease vencido) |
 | 7 | Banco de dados divergente entre endpoints (claim vs upload vs tasks) | **Descartada** | Todos usam `COUCHDB_TASKS_DB_NAME` default `torrent_stats_tasks`; os env das réplicas confirmam |
-| 8 | Regressão no refactor `task-architecture-redis-queue` (PR #38) | **Parcial** | O limit-25 é anterior; mas a migração para tasks por tracker (múltiplos docs por hash) transformou uma limitação inofensiva em bug de produção |
+| 8 | Regressão no refactor `task-architecture-redis-queue` (PR #38) | **Parcial** | A janela de 25 na `find_by_info_hash` já existia na migração para o banco dedicado (`7043f38`); o PR #38 consolidou o modelo 1 doc por (hash × tipo × tracker), multiplicando os docs por infohash e tornando o limite fatal |
 
 **Questão aberta (não é a causa do loop, mas afeta a operação):** por que o drain da fila faz em rajadas ~105 s, deixando backlog de 36–97 hashes com latência observada de ~32 min, enquanto cada reconcile demora ~90 ms? Possíveis fatores (a aprofundar): lentidão geral do CouchDB sob 19 K docs + claims de 11 s médios (visualização `tasks/claimable` com ~16,5 K rows pending por consulta); sync blocking no event loop por handlers async (`upload_torrent`) com I/O síncrono; starvation do `asyncio.to_thread`. Recomenda-se investigação separada com tracing.
 
@@ -308,20 +305,20 @@ Regras do ciclo:
 
 ## 8. Impacto quantificado (na data da análise)
 
-- **19.208 documentos** em `torrent_stats_tasks` — crescimento descontrolado (phantomas + pendings duplicados);
-- **2.476** tasks `scrape_torrent` `completed` phantomas (rev=1, `claimed_at=null`) — poluição + métrica de "completude" enganosa;
-- **897** tasks `scrape_torrent` em `pending`(825)+`claimed`(72) maioria presa — fonte contínua de claims falsos;
+- **19.208 documentos** em `torrent_stats_tasks` — crescimento descontrolado (fantasmas + pendings duplicados);
+- **2.476** tasks `scrape_torrent` `completed` — a maioria fantasmas de upload (rev=1, `claimed_at=null`; ≥ 100 criados só antes do dia da análise) — poluição e métrica de "completude" enganosa;
+- **897** tasks `scrape_torrent` em `pending` (825) + `claimed` (72) — em sua maioria presas; fonte contínua de claims falsos;
 - **15.639** tasks `scrape_stats` `pending` duplicadas;
 - Claim médio de **11,09 s** (worker tem timeout de 10 s → `context deadline exceeded` intermitente — coincide com investigação `worker-claim-timeout.md` de 29/11);
 - Backlog da fila de reconciliação com latência de até ~32 min;
-- Custo de banda/cup de scrape desperdiçado a cada ciclo (~35 s/loop) para dados já conhecidos;
+- Custo de banda/CPU de scrape desperdiçado a cada ciclo (~35 s no worker) para dados já conhecidos;
 - `GET /torrents/{hash}/tasks` inutilizável para depuração (só vê stats).
 
 ---
 
 ## 9. Por que não apareceu nos testes
 
-- No ambiente de testes, cada infohash tem no máximo ~10 tracks → **nunca ultrapassa a janela de 25**;
+- No ambiente de testes, cada infohash tem no máximo ~10 trackers → **nunca ultrapassa a janela de 25**;
 - O fallback de varredura completa do `find_by_info_hash` dispara quando a query vem vazia, mascarando o problema com poucos docs;
 - Os testes usam fakes de repositório (não exercitam o Mango real).
 
@@ -334,18 +331,81 @@ Regras do ciclo:
    - varredura por prefixo de `_id` via `_all_docs` com `startkey/endkey` = `"task-<info_hash>-"`, sem índice secundário (também mais barato), ou
    - seletor com `limit` alto + loop até retornar < limit;
    - **e** tornar o fallback explícito/logado.
-2. **Completar por `task_id`** — o claim já devolve `task_id`; o upload deve marcar `completed` **via `task_id`** (update direto), e o `else` (criar `completed` novo) deve ser removido ou restrito a "nenhuma task registrada E torrent novo". Isso elimina os phantomas mesmo com janela quebrada.
+2. **Completar por `task_id`** — o claim já devolve `task_id`; o upload deve marcar `completed` **via `task_id`** (update direto), e o `else` (criar `completed` novo) deve ser removido ou restrito a "nenhuma task registrada E torrent novo". Isso elimina os fantasmas mesmo com janela quebrada.
 3. **IDs determinísticos** para tasks: `_id = task-<info_hash>-<tipo>` e `task-<info_hash>-<tipo>-<hash estável do tracker_url>` (ex.: sha256 truncado — nunca `hash()` de Python); gravar via upsert (get→save) — elimina recriação e duplicação entre réplicas.
-4. **Dedup do reconciler fora da janela**: contar tasks agregadas via view (`tasks/metrics` por `info_hash`) ou consulta paginada antes de criar; prune das duplitas existentes em produção.
-5. **Limpeza de dados**: script one-off para (a) excluir phantomas (`scrape_torrent` `completed` rev=1 `claimed_at:null` mantendo 1 por hash), (b) unificar `pending` `scrape_stats` duplicados por tracker, (c) resolver as tasks `claimed` presas (completar se o torrent já tem metadata+trackers). Executar após o fix.
+4. **Dedup do reconciler fora da janela**: contar tasks agregadas via view (`tasks/metrics` por `info_hash`) ou consulta paginada antes de criar; prune das duplicatas existentes em produção.
+5. **Limpeza de dados**: script one-off para (a) excluir fantasmas (`scrape_torrent` `completed` rev=1 `claimed_at:null`, mantendo 1 por hash), (b) unificar `pending` `scrape_stats` duplicados por tracker, (c) resolver as tasks `claimed` presas (completar se o torrent já tem metadata+trackers). Executar após o fix.
 6. **Observabilidade**: alerta para `claimed` > X min, `pending` por hash > 1, tamanho do banco e `reconciliation_queue_size`; já existe `reconciliation_queue_size` (rc9) — adicionar thresholds.
 7. (Follow-up) Investigar a lentidão do claim (11 s) e o perfil de rajadas do drain da fila.
 
 ## 11. Critérios de aceitação do fix
 
 - Dado um infohash com N≥30 tasks `scrape_stats`, `GET /torrents/<hash>/tasks` RETORNA as tasks `scrape_torrent` (número de docs ≠ 25);
-- Após upload bem-sucedido, a task reclamada pelo worker fica `completed` (rev+1) e **não** volta a ser reclamada em 2 leases;
+- Após upload bem-sucedido, a task claimada pelo worker fica `completed` (rev+1) e **não** volta a ser claimada em 2 leases;
 - Reconcilições consecutivas do mesmo hash não criam tasks novas (`created=0`) quando a task correta já existe;
 - Cobertura ≥ 90% mantida.
 
 ---
+
+## 12. Apêndice — comandos de verificação
+
+Placeholders a substituir em ambiente seguro (sem credenciais neste documento):
+
+- `<container-curl>`: container com `curl` na rede do CouchDB;
+- `<couchdb-url>`: URL interna do CouchDB (com credenciais em variável de ambiente protegida);
+- `<container-redis>`/`<redis-cli>`: container/CLI do Redis.
+
+```bash
+# 1. Contagem por (task_type, status) — visão agregada
+ssh root@vps1.dgls.me "docker exec <container-curl> curl -s \
+  '<couchdb-url>/torrent_stats_tasks/_design/tasks/_view/metrics?group=true'"
+
+# 2. Tasks de um infohash SEM limite de 25 (o bug reproduz com limit padrão)
+ssh root@vps1.dgls.me "docker exec -i <container-curl> curl -s \
+  '<couchdb-url>/torrent_stats_tasks/_find' -H 'Content-Type: application/json' -d @-" <<'JSON'
+{"selector":{"info_hash":"<INFOHASH>"},"limit":500}
+JSON
+
+# 3. Varredura por prefixo de _id (alternativa sem Mango) — prova que os docs existem
+ssh root@vps1.dgls.me "docker exec <container-curl> curl -s \
+  '<couchdb-url>/torrent_stats_tasks/_all_docs?include_docs=true&startkey=\"task-<INFOHASH>-\"&endkey=\"task-<INFOHASH>.\"'"
+
+# 4. Fila de reconciliação
+ssh root@vps1.dgls.me "docker exec <container-redis> <redis-cli> zcard torrent:queue:zset"
+ssh root@vps1.dgls.me "docker exec <container-redis> <redis-cli> zrange torrent:queue:zset 0 -1 WITHSCORES"
+
+# 5. Métricas do API (fila + latência do claim)
+curl -s https://torrent-stats.dgls.me/metrics | grep -E 'reconciliation_queue_size|http_request_duration_seconds_(sum|count).*claim'
+
+# 6. Logs por réplica (UM container por comando — docker logs aceita 1 argumento)
+ssh root@vps1.dgls.me "docker logs --since 6h <container-api-1> 2>&1 | grep 'Reconciliation finished' | tail"
+ssh root@vps1.dgls.me "docker logs --since 6h <container-api-2> 2>&1 | grep 'Worker successfully claimed' | tail"
+```
+
+Script rápido de classificação local (recebe a saída JSON do `_find`):
+
+```python
+import json, sys
+from collections import Counter
+
+data = json.load(sys.stdin)
+docs = data.get("docs", [])
+print("total:", len(docs))
+for k, v in sorted(Counter((d["task_type"], d["status"]) for d in docs).items()):
+    print(k, v)
+for d in docs:
+    if d["task_type"] == "scrape_torrent" and d["status"] != "completed":
+        print(d["_id"], d["status"], "rev", d["_rev"].split("-")[0])
+```
+
+---
+
+## 13. Investigações relacionadas
+
+| Documento | Relação |
+|---|---|
+| `worker-claim-timeout.md` | Claim já era lento antes; o bloat atual (19 K docs, 16,5 K rows pending por claim) agrava os 11 s médios |
+| `task-recreation-after-cooldown.md` | Ciclo de recriação por cooldown — mesma família de fluxo, já resolvida na época |
+| `scrape-stats-claim.md` | Ordenação/prioridade no claim envolvendo scrape_stats |
+| PR #38 `refactor/task-architecture-redis-queue` | Migrou tasks para 1 doc por (hash × tipo × tracker), multiplicando os docs por infohash e tornando o limit-25 letal |
+
