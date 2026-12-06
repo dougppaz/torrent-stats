@@ -85,7 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await worker_task
 
 
-app = FastAPI(title=app_settings.app_name, version="1.4.0-rc8", lifespan=lifespan)
+app = FastAPI(title=app_settings.app_name, version="1.4.0-rc11", lifespan=lifespan)
 Instrumentator().instrument(app).expose(app)
 
 db_client = CouchDBClient()
