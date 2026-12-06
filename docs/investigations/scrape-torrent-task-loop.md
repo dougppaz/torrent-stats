@@ -98,4 +98,91 @@ Etapas da investigação:
 
 > Nenhuma credencial foi utilizada ou registrada neste documento; os comandos de verificação da seção [12](#12-apêndice-comandos-de-verificação) usam placeholders.
 
-(continua: seções 3–12)
+- *continua: seções 3–12*
+
+---
+
+## 3. Evidências forenses nas bases de dados
+
+### 3.1. Caso `d6f3298634b0a2d7a7ab14a91f233c80cab619c6` (loop com 4 task_ids)
+
+Consulta Mango no banco `torrent_stats_tasks` com `limit: 500` (bem acima do padrão):
+
+| Grupo | Docs | Observação |
+|---|---|---|
+| `scrape_stats` → `pending` | 50 | criados em **duas rajadas**: 12:44:10–12:44:11 e até 13:22:34 |
+| `scrape_torrent` → `claimed` | 4 | os 4 ids em loop (`8e6dfdce`, `f7160f3d`, `ffaffcbb`, `27ed934f`) — revs 29–32, criados 12:44/13:22 |
+| `scrape_torrent` → `completed` | 118 | **todos com rev=1** e `claimed_at=null` |
+
+Fatos decisivos:
+
+1. **Os 118 documentos `completed` têm `created_at` idêntico aos horários de `Successfully scraped and uploaded` dos logs do worker** — ex.: `b2ce773b` às 18:28:28, `dc4e628b` às 18:29:03, `f1181989` às 18:29:39, `88249de6` às 18:34:16, `ad7a8ef2` às 18:51:40... Ou seja: **cada upload bem-sucedido cria um documento novo `completed`**, em vez de completar as 4 tasks em loop.
+2. As 4 tasks em loop têm 29–32 revisões (≈ 1 por claim) e continuam `claimed`, com `claimed_at`/`lease_expires_at` atualizados a cada ciclo de ~5 min — exatamente a cadência do loop nos logs. Nenhuma delas é nunca completada.
+3. As 50 tasks `scrape_stats` correspondem a apenas **25 tracker_urls distintos** (21 deles duplicados — 2 tasks por tracker), criadas em pelo menos duas rodadas distintas do reconciler (12:44 e 13:22): **a deduplicação do reconciler não está funcionando**.
+4. `GET /torrents/{hash}/tasks` retorna só tasks `scrape_stats`: a consulta do endpoint devolve as 50 primeiras (todas `scrape_stats`) e corta as 122 `scrape_torrent` — os docs existem, mas ficam invisíveis ao endpoint.
+
+### 3.2. Caso `02c84178ee9cfd93da58e0462697f71dc3e8d1fb` (revs 233–236)
+
+| Grupo | Docs |
+|---|---|
+| `scrape_stats` → `pending` | 11 |
+| `scrape_stats` → `completed` | 10 |
+| `scrape_torrent` → `claimed` | 2 (`346d2a8c` rev 236, `a901333f` rev 233 — criados no dia **anterior**) |
+| `scrape_torrent` → `completed` | 8 |
+| `scrape_torrent` → `failed` | 1 |
+
+Dois padrões novos:
+
+1. Como este infohash tem **menos de 25** tasks `scrape_stats` (21), a janela de 25 inclui as 4 primeiras tasks `scrape_torrent` por ordem de `_id` (`07c40751`, `121a55e9`, `21f21a09`, `341b0162` — sufixos hex ordenam antes de `346d`/`a901`/`b437`...). Prova: **os 4 documentos foram completados em massa pelo upload com `updated_at` idêntico** (`18:48:25.926879`, revs 660–663, um rev por claim ao longo de 1 dia). Eles estavam *dentro* da janela; os dois que estão em loop (`346d2a8c`, `a901333f`) têm sufixos que ficam **fora** da janela e nunca são completados.
+2. `find_by_info_hash` devolve 25 documentos → o controller de upload marca somente as 4 primeiras por `_id`: **exatamente o comportamento esperado de SELECT truncado pela ordenação do índice**.
+
+### 3.3. Casos `f8bd1bb7…`, `0d323a3e…`, `5c823168…` (recriação contínua pelo reconciler)
+
+| Infohash | `scrape_torrent` docs | Padrão |
+|---|---|---|
+| f8bd1bb7 | 32 | 25 stats + pendings em 16:53:46 e 18:13:36 (criados pelo reconciler), claimed 1, completed 5 |
+| 0d323a3e | 208 | **176 completed** (phantomas de upload) + 5 claimed presos + 2 pendings |
+| 5c823168 | 160 | 119 completed + 2 claimed presos + 1 pending |
+
+Os logs das réplicas mostram o reconciler criando a task a cada reconciliação deste hash:
+
+```
+18:13:35,917 Reconciliation finished info_hash=f8bd1bb7... created=1 deleted=0 kept=25
+18:13:36,099 Reconciliation finished info_hash=0d323a3e... created=1 deleted=0 kept=25
+```
+
+`kept=25` = a janela de 25 (só `scrape_stats`); `created=1` = nova task `scrape_torrent` `pending`. O reconciler **recria** a task porque não enxerga as existentes — mesmo bug.
+
+### 3.4. Fila Redis de reconciliação
+
+- `zcard torrent:queue:zset`: entre **36 e 97** membros ao longo da análise (~30 min);
+- Score mais antigo presente: enqueue às 18:20:09, **ainda no zset às 18:56** — membro reconcilado só às **18:57:02** (latência de ~32 min para um hash enfileirado — membro `f1d69077…`, reconciliado no log da réplica 1);
+- Os 5 infohashes em loop aparecem/estavam no zset (`0d323a3e…` e `5c823168…` presentes no momento da coleta) — o fluxo GET `/torrents/{hash}` → enqueue → dequeue → reconcile **funciona**, mas com throughput baixo.
+
+### 3.5. Latência e saúde da API
+
+Métricas Prometheus de uma réplica:
+
+| Endpoint | count | soma (s) | média (s) |
+|---|---|---|---|
+| `POST /worker/tasks/claim` | 2.588 | 28.704,6 | **11,09** |
+| `POST /worker/torrents` | 1.905 | 1.694,9 | 0,89 |
+
+- `reconciliation_queue_size` na coleta: 46 (chegou a 97);
+- Linhas `Reconciliation finished ... created=N deleted=0 kept=N` nas duas réplicas a cada ~105 s (bursts de ~17–26 hashes + hash avulso), sem `Error in task reconciliation` em 6 h;
+- O reconciler estava **vivo** nos dois pods — afastando a hipótese de loop morto.
+
+### 3.6. Verificação da ordenação Mango (fundacional para o bug)
+
+Com os 172 documentos de `d6f3298634b…` ordenados por `_id`, os **25 primeiros são todos `scrape_stats`**:
+
+```
+task-…-scrape_stats-1077993727300150181-16f7f53d
+…
+task-…-scrape_stats-3990338763416479961-db22b1e8   ← 25º documento
+```
+
+Alfabeticamente, `scrape_stats-…` < `scrape_torrent-…` (`_stats` < `_torse`). Com ≥ 25 tasks `scrape_stats` para um infohash, **nenhuma task `scrape_torrent` entra na janela de 25 da consulta Mango**, quaisquer que sejam seus status.
+
+- *continua: seções 4–12*
+
