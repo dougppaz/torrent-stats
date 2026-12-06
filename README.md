@@ -159,3 +159,4 @@ The application provides a built-in CLI utility (`python -m torrent_stats`) for 
 | `python -m torrent_stats workers list` | None | Lists all registered worker keys with their IDs, creation timestamps, and descriptions. |
 | `python -m torrent_stats workers delete` | `<id>` | Revokes and deletes a worker key by its ID or hash. |
 | `python -m torrent_stats tasks clear` | None | Purges and deletes all task documents from the task queue database (`torrent_stats_tasks`). |
+| `python -m torrent_stats tasks clear` | `--not-completed` | Deletes only tasks whose status is not `completed` (pending, claimed, scraping, failed), keeping completed documents; logs how many were kept. |
