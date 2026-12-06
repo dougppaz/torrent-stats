@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 from torrent_stats.db.repository import (
@@ -183,19 +184,43 @@ def test_find_claimable_ranges_exclude_completed_status():
     mock_client = MagicMock()
     mock_db = MagicMock()
     mock_client.get_db.return_value = mock_db
-    mock_db.view.return_value = []
+
+    claimed_leaked = {"_id": "t-claimed", "info_hash": "abc", "status": "claimed"}
+
+    def fake_view(name, startkey=None, endkey=None, include_docs=True):
+        row_ok = MagicMock()
+        row_ok.doc = {"_id": "t-1", "info_hash": "abc", "status": "pending"}
+        row_done = MagicMock()
+        row_done.doc = {
+            "_id": "t-done",
+            "info_hash": "abc",
+            "task_type": "scrape_torrent",
+            "status": "completed",
+        }
+        row_claimed = MagicMock()
+        row_claimed.doc = claimed_leaked
+        if startkey[0] == "pending":
+            return [row_ok, row_done]  # completed row leaked into the pending range
+        if startkey[0] == "claimed":
+            return [row_claimed]
+        return []
+
+    mock_db.view.side_effect = fake_view
     repo = TaskRepository(client=mock_client)
 
-    repo.find_claimable()
+    claimable = repo.find_claimable()
 
-    calls = mock_db.view.call_args_list
-    assert len(calls) == 3
-    startkeys = [c.kwargs["startkey"][0] for c in calls]
-    assert startkeys == ["pending", "claimed", "scraping"]
-    assert "completed" not in startkeys
-    # claimed and scraped ranges have a lease cutoff bound to now
-    assert calls[1].kwargs["endkey"][1] is not None
-    assert calls[2].kwargs["endkey"][1] is not None
+    # the completed row leaked into a claimable range must NOT be returned
+    ids = [t.id for t in claimable]
+    assert ids == ["t-1", "t-claimed"]
+    assert "t-done" not in ids
+    ranges = [c.kwargs["startkey"][0] for c in mock_db.view.call_args_list]
+    assert ranges == ["pending", "claimed", "scraping"]
+    assert "completed" not in ranges
+    # claimed/scraping ranges are bounded by an ISO cutoff parsed close to now
+    endkey = mock_db.view.call_args_list[1].kwargs["endkey"][1]
+    parsed = datetime.fromisoformat(str(endkey))
+    assert (datetime.now(UTC) - parsed).total_seconds() < 1
 
 
 def test_tracker_stats_repository():
