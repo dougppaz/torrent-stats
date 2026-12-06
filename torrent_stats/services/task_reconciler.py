@@ -67,7 +67,7 @@ class TaskReconcilerService:
         deleted = 0
 
         # 1. Reconcile scrape_torrent task: consolidate duplicates first
-        # (AD-004), then apply the expire logic on the survivor.
+        # (AD-005), then apply the expire logic on the survivor.
         scrape_torrent_tasks = [
             t for t in existing_tasks if t.task_type == "scrape_torrent"
         ]
@@ -80,14 +80,14 @@ class TaskReconcilerService:
             )
             created += 1
         elif any(t.status == "completed" for t in scrape_torrent_tasks):
-            # AD-004 r1: keep the completed task(s), clear the others.
+            # AD-005 r1: keep the completed task(s), clear the others.
             for task in scrape_torrent_tasks:
                 if task.status != "completed":
                     self._delete_task(task, reason="superseded")
                     deleted += 1
         else:
             if len(scrape_torrent_tasks) > 1:
-                # AD-004 r2: none completed -> keep the newest, drop the rest.
+                # AD-005 r2: none completed -> keep the newest, drop the rest.
                 scrape_torrent_tasks.sort(
                     key=lambda x: (x.created_at, x.id), reverse=True
                 )

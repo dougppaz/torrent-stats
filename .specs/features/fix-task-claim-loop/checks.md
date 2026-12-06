@@ -36,7 +36,7 @@ Proof: run unit | test_claim_response_contains_every_tracker_of_the_hash PASSED
 **C5** - `GET /torrents/{hash}` `tracker_stats` lists every tracker of the hash (AC S1.5)
 Proof: run unit | test_get_torrent_lists_every_tracker_stat PASSED
 
-**C6** - Matching is by fields, never by `_id` parsing — two stats tasks with the same `tracker_url` and wildly different ids are deduped (AC S1.6, AD-002)
+**C6** - Matching is by fields, never by `_id` parsing — two stats tasks with the same `tracker_url` and wildly different ids are deduped (AC S1.6, AD-003)
 Proof: run unit | test_reconcile_prunes_duplicate_stats_tasks_with_unrelated_ids_by_tracker_url PASSED
 
 ### S2 - Upload completes by id and idempotently for the hash (P2)
@@ -69,10 +69,10 @@ Proof: run go | PASS: TestUploadTorrentSendsTaskID
 
 ### S3 - Reconciler dedup beyond the window (P3)
 
-**C15** - AD-004 r1: > 1 `scrape_torrent` with a completed one → keep the `completed`, delete the others (AC S3.1)
+**C15** - AD-005 r1: > 1 `scrape_torrent` with a completed one → keep the `completed`, delete the others (AC S3.1)
 Proof: run unit | test_reconcile_keeps_completed_and_deletes_other_scrape_torrent_tasks PASSED
 
-**C16** - AD-004 r2: > 1 `scrape_torrent`, none completed → keep the newest by `created_at`, delete the rest (AC S3.2)
+**C16** - AD-005 r2: > 1 `scrape_torrent`, none completed → keep the newest by `created_at`, delete the rest (AC S3.2)
 Proof: run unit | test_reconcile_keeps_newest_scrape_torrent_and_deletes_older_ones PASSED
 
 **C17** - Current expire→delete→recreate preserved for the single expired claimed/failed task (AC S3.3; existing guard + non-expired kept)
@@ -98,7 +98,7 @@ Proof: run unit | test_reconcile_second_pass_reports_created_zero_deleted_zero P
 | reconciler scrape_torrent consolidation (3 cases) | >1 + completed C15 · >1 none completed C16 · single expired C17 | - |
 | reconciler scrape_stats rules (3 cases) | duplicate prune C18 · create-missing-once C19 · converged second pass C20 | - |
 | listing consumers (4) | tasks endpoint C1 · upload controller C7 · claim trackers C4 · torrents detail C5 | - |
-| AD-002 field identity (3 examples) | dedup unrelated ids C6 · claim by tracker doc fields C4 · upload completes by `task_type` field C7 | - |
+| AD-003 field identity (3 examples) | dedup unrelated ids C6 · claim by tracker doc fields C4 · upload completes by `task_type` field C7 | - |
 | Go worker upload contract (2) | sends `task_id` C14 · legacy absence tolerated C9 (API side) | - |
 
 ## Swept

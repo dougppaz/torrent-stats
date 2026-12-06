@@ -40,11 +40,11 @@
 ## Own examples (verifier, throwaway - not committed)
 
 - **Upload for a hash whose listing holds ONLY stats tasks** → exactly one `completed` `scrape_torrent` created; the stats task untouched (C10 generalized). PASSED.
-- **AD-004 r2 with the NEWEST task expired** (claimed lease elapsed) → both older and newest deleted, one fresh `pending` created (A2 order: consolidate, then expiry on survivor). PASSED.
+- **AD-005 r2 with the NEWEST task expired** (claimed lease elapsed) → both older and newest deleted, one fresh `pending` created (A2 order: consolidate, then expiry on survivor). PASSED.
 - **Hash prefix collision** (`hash A` = strict prefix of `hash B`) → `_all_docs` range `task-<A>-` … `task-<A>.` excludes every `task-<B>-…` document (hex digits sort above `'.'`), no cross-hash leakage. PASSED.
 
 ## Notes
 
 - One throwaway harness failure (Python 3.15 removed `asyncio.coroutine`) was the verifier's test scaffolding, not product code; product behaviour passed on all three examples.
 - The `Reconciliation finished … created/deleted/kept` counters required by AC S3.6 exist in production (rc9, feature `reconciliation-logging`) but not on `main`; they were implemented here so the criterion is provable on this branch. Kept identical to the rc9 shape to avoid conflicts when branches converge.
-- Departures from the binding source are those recorded in the plan's `## Differences from the source` (AD-002/AD-003/AD-004) - approved, no new departures found.
+- Departures from the binding source are those recorded in the plan's `## Differences from the source` (AD-003/AD-004/AD-005) - approved, no new departures found.

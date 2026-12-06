@@ -5,6 +5,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
+import pytest
 from torrent_stats.db.models import TaskDocument, TorrentMetadata, TrackerStatDocument
 from torrent_stats.services.task_reconciler import TaskReconcilerService
 from torrent_stats.settings import task_settings
@@ -277,7 +278,7 @@ def test_reconcile_keeps_claimed_scrape_torrent_without_lease_timestamps():
 
 
 def test_reconcile_preserves_pending_and_scraping_scrape_torrent():
-    """AD-004 r2: > 1 non-completed scrape_torrent tasks -> keep the newest."""
+    """AD-005 r2: > 1 non-completed scrape_torrent tasks -> keep the newest."""
     pending = TaskDocument(
         _id="task-pending",
         info_hash=HASH,
@@ -423,8 +424,326 @@ def test_reconcile_keeps_failed_scrape_stats_within_cooldown():
     task_repo.save.assert_not_called()
 
 
+class _InMemoryTaskRepository:
+    """Stateful stand-in so a second pass sees the tasks the first one created."""
+
+    def __init__(self, tasks: list[TaskDocument] | None = None) -> None:
+        self.tasks = list(tasks or [])
+
+    def find_by_info_hash(self, info_hash: str) -> list[TaskDocument]:
+        return list(self.tasks)
+
+    def save(self, task: TaskDocument) -> TaskDocument:
+        self.tasks.append(task)
+        return task
+
+    def delete(self, task_id: str) -> bool:
+        self.tasks = [t for t in self.tasks if t.id != task_id]
+        return True
+
+
+def _log_messages(caplog, level: int) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == level]
+
+
+def test_reconcile_logs_summary_info_with_counters(caplog):
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    completed_stats = TaskDocument(
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="completed",
+        tracker_url=TRACKER,
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(
+        tasks=[completed_torrent, completed_stats], trackers=[tracker]
+    )
+
+    with caplog.at_level(logging.INFO, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    info_messages = _log_messages(caplog, logging.INFO)
+    assert len(info_messages) == 1
+    summary = info_messages[0]
+    assert f"info_hash={HASH}" in summary
+    assert "created=0" in summary
+    assert "deleted=0" in summary
+    assert "kept=2" in summary
+
+
+def test_reconcile_logs_created_count_for_fresh_hash_with_tracker(caplog):
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(trackers=[tracker])
+
+    with caplog.at_level(logging.INFO, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    summary = _log_messages(caplog, logging.INFO)[0]
+    assert "created=2 deleted=0 kept=0" in summary
+
+
+def test_reconcile_logs_created_count_without_trackers(caplog):
+    service, _ = _build_service()
+
+    with caplog.at_level(logging.INFO, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    summary = _log_messages(caplog, logging.INFO)[0]
+    assert "created=1 deleted=0 kept=0" in summary
+
+
+def test_reconcile_logs_kept_count_for_completed_tasks(caplog):
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    completed_stats = TaskDocument(
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="completed",
+        tracker_url=TRACKER,
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(
+        tasks=[completed_torrent, completed_stats], trackers=[tracker]
+    )
+
+    with caplog.at_level(logging.INFO, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    summary = _log_messages(caplog, logging.INFO)[0]
+    assert "created=0 deleted=0 kept=2" in summary
+
+
+def test_reconcile_logs_skipped_outcome_when_torrent_missing(caplog):
+    service, task_repo = _build_service(torrent_exists=False)
+
+    with caplog.at_level(logging.INFO, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    info_messages = _log_messages(caplog, logging.INFO)
+    assert len(info_messages) == 1
+    assert "outcome=skipped created=0 deleted=0 kept=0" in info_messages[0]
+    task_repo.save.assert_not_called()
+
+
+def test_reconcile_logs_one_info_record_per_call(caplog):
+    task_repo = _InMemoryTaskRepository()
+    torrent_repo = MagicMock()
+    torrent_repo.find_by_info_hash.return_value = TorrentMetadata(info_hash=HASH)
+    tracker_repo = MagicMock()
+    tracker_repo.find_by_info_hash.return_value = [
+        TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    ]
+    service = TaskReconcilerService(task_repo, torrent_repo, tracker_repo)  # type: ignore[arg-type]
+
+    with caplog.at_level(logging.INFO, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+        service.reconcile(HASH)
+
+    info_messages = _log_messages(caplog, logging.INFO)
+    assert len(info_messages) == 2
+    assert "created=2 deleted=0 kept=0" in info_messages[0]
+    assert "created=0 deleted=0 kept=2" in info_messages[1]
+
+
+def test_reconcile_logs_missing_task_creation_at_debug(caplog):
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(trackers=[tracker])
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    created = [
+        m for m in _log_messages(caplog, logging.DEBUG) if m.startswith("Created task")
+    ]
+    assert len(created) == 2
+    torrent_task = next(m for m in created if "task_type=scrape_torrent" in m)
+    stats_task = next(m for m in created if "task_type=scrape_stats" in m)
+    assert f"info_hash={HASH}" in torrent_task
+    assert "reason=missing" in torrent_task
+    assert "tracker_url" not in torrent_task
+    assert f"info_hash={HASH}" in stats_task
+    assert f"tracker_url={TRACKER}" in stats_task
+    assert "reason=missing" in stats_task
+
+
+def test_reconcile_logs_expired_task_creation_at_debug(caplog):
+    cooldown = task_settings.tasks_scrape_torrent_failure_cooldown_seconds
+    failed = TaskDocument(
+        _id="task-failed",
+        info_hash=HASH,
+        task_type="scrape_torrent",
+        status="failed",
+        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown + 1),
+    )
+    service, _ = _build_service(tasks=[failed])
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    created = [
+        m for m in _log_messages(caplog, logging.DEBUG) if m.startswith("Created task")
+    ]
+    assert len(created) == 1
+    assert "task_type=scrape_torrent" in created[0]
+    assert f"info_hash={HASH}" in created[0]
+    assert "reason=expired" in created[0]
+
+
+def test_reconcile_logs_expired_stats_creation_at_debug(caplog):
+    cooldown = task_settings.tasks_scrape_stats_failure_cooldown_seconds
+    failed = TaskDocument(
+        _id="task-stats",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="failed",
+        tracker_url=TRACKER,
+        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown + 60),
+    )
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(tasks=[completed_torrent, failed], trackers=[tracker])
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    created = [
+        m for m in _log_messages(caplog, logging.DEBUG) if m.startswith("Created task")
+    ]
+    assert len(created) == 1
+    assert "task_type=scrape_stats" in created[0]
+    assert f"info_hash={HASH}" in created[0]
+    assert f"tracker_url={TRACKER}" in created[0]
+    assert "reason=expired" in created[0]
+
+
+def test_reconcile_logs_expired_deletion_at_debug(caplog):
+    cooldown = task_settings.tasks_scrape_stats_failure_cooldown_seconds
+    failed = TaskDocument(
+        _id="task-stats",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="failed",
+        tracker_url=TRACKER,
+        last_attempt_at=datetime.now(UTC) - timedelta(seconds=cooldown + 60),
+    )
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(tasks=[completed_torrent, failed], trackers=[tracker])
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    deleted = [
+        m for m in _log_messages(caplog, logging.DEBUG) if m.startswith("Deleted task")
+    ]
+    assert len(deleted) == 1
+    assert "id=task-stats" in deleted[0]
+    assert "task_type=scrape_stats" in deleted[0]
+    assert "reason=expired" in deleted[0]
+
+
+def test_reconcile_logs_duplicate_deletion_at_debug(caplog):
+    now = datetime.now(UTC)
+    older = TaskDocument(
+        _id="task-stats-old",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url=TRACKER,
+        created_at=now - timedelta(hours=2),
+    )
+    newer = TaskDocument(
+        _id="task-stats-new",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url=TRACKER,
+        created_at=now - timedelta(hours=1),
+    )
+    completed_torrent = TaskDocument(
+        info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(
+        tasks=[completed_torrent, older, newer], trackers=[tracker]
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    deleted = [
+        m for m in _log_messages(caplog, logging.DEBUG) if m.startswith("Deleted task")
+    ]
+    assert len(deleted) == 1
+    assert "id=task-stats-old" in deleted[0]
+    assert "task_type=scrape_stats" in deleted[0]
+    assert "reason=duplicate" in deleted[0]
+
+
+def test_reconcile_logs_nothing_but_start_and_summary_when_untouched(caplog):
+    completed_torrent = TaskDocument(
+        _id="task-done", info_hash=HASH, task_type="scrape_torrent", status="completed"
+    )
+    completed_stats = TaskDocument(
+        _id="task-stats-done",
+        info_hash=HASH,
+        task_type="scrape_stats",
+        status="completed",
+        tracker_url=TRACKER,
+    )
+    tracker = TrackerStatDocument(info_hash=HASH, tracker_url=TRACKER)
+    service, _ = _build_service(
+        tasks=[completed_torrent, completed_stats], trackers=[tracker]
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"):
+        service.reconcile(HASH)
+
+    debug_messages = _log_messages(caplog, logging.DEBUG)
+    assert debug_messages == [f"Reconciling info_hash={HASH}"]
+    assert len(_log_messages(caplog, logging.INFO)) == 1
+
+
+def test_reconcile_emits_no_summary_when_repository_raises(caplog):
+    torrent_repo = MagicMock()
+    torrent_repo.find_by_info_hash.side_effect = RuntimeError("boom")
+    service = TaskReconcilerService(MagicMock(), torrent_repo, MagicMock())
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        service.reconcile(HASH)
+
+    assert _log_messages(caplog, logging.INFO) == []
+
+
+def test_reconcile_emits_no_summary_when_save_raises_mid_pass(caplog):
+    task_repo = MagicMock()
+    task_repo.find_by_info_hash.return_value = []
+    task_repo.save.side_effect = RuntimeError("boom")
+    torrent_repo = MagicMock()
+    torrent_repo.find_by_info_hash.return_value = TorrentMetadata(info_hash=HASH)
+    service = TaskReconcilerService(task_repo, torrent_repo, MagicMock())
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="torrent_stats.worker"),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        service.reconcile(HASH)
+
+    assert _log_messages(caplog, logging.INFO) == []
+
+
 def test_reconcile_keeps_completed_and_deletes_other_scrape_torrent_tasks():
-    """AD-004 r1: > 1 scrape_torrent with a completed one -> keep completed."""
+    """AD-005 r1: > 1 scrape_torrent with a completed one -> keep completed."""
     completed = TaskDocument(
         _id="task-completed",
         info_hash=HASH,
@@ -466,7 +785,7 @@ def test_reconcile_keeps_completed_and_deletes_other_scrape_torrent_tasks():
 
 
 def test_reconcile_keeps_newest_scrape_torrent_and_deletes_older_ones():
-    """AD-004 r2: > 1 non-completed scrape_torrent -> keep the newest only."""
+    """AD-005 r2: > 1 non-completed scrape_torrent -> keep the newest only."""
     oldest = TaskDocument(
         _id="task-oldest",
         info_hash=HASH,
@@ -501,7 +820,7 @@ def test_reconcile_keeps_newest_scrape_torrent_and_deletes_older_ones():
 
 
 def test_reconcile_prunes_duplicate_stats_tasks_with_unrelated_ids_by_tracker_url():
-    """AD-002: matching stats tasks is by tracker_url field, never by ids."""
+    """AD-003: matching stats tasks is by tracker_url field, never by ids."""
     url = "udp://dup.tracker:6969"
     stats_a = TaskDocument(
         _id="task-0000-scrape_stats-9999999999999999999-aaaa1111",
