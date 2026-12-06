@@ -75,6 +75,23 @@ class CouchDBClient:
         result = db.find({"selector": selector})
         return [dict(doc) for doc in result]
 
+    def list_by_prefix(
+        self, prefix: str, include_docs: bool = True
+    ) -> list[dict[str, Any]]:
+        """Return every document whose id starts with ``prefix``.
+
+        Uses a ``_all_docs`` index-range scan (``startkey``/``endkey``), which
+        has no default row limit and therefore never truncates results (a
+        Mango ``_find`` defaults to 25 rows). Documents sharing the prefix
+        come back as raw dicts in ``_id`` order.
+        """
+        db = self.get_db()
+        endkey = prefix[:-1] + "." if prefix.endswith("-") else prefix + "\uffff"
+        rows = db.view(
+            "_all_docs", startkey=prefix, endkey=endkey, include_docs=include_docs
+        )
+        return [dict(row.doc) for row in rows if row.doc is not None]
+
     def ensure_json_index(self, ddoc: str, name: str, fields: list[str]) -> None:
         """Create a Mango index on ``fields`` when the database lacks it."""
         try:

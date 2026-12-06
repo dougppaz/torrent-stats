@@ -35,6 +35,7 @@ class TorrentUploadController:
         storage_profile_key: str | None = None,
         storage_params: str | None = None,
         files: str | None = None,
+        task_id: str | None = None,
     ) -> ActionSuccessResponse:
         file_bytes = await torrent_file.read()
 
@@ -81,6 +82,11 @@ class TorrentUploadController:
 
         tasks = self.task_repo.find_by_info_hash(info_hash)
         scrape_tasks = [t for t in tasks if t.task_type == "scrape_torrent"]
+        if task_id and not any(t.id == task_id for t in scrape_tasks):
+            # The claimed task may have been consolidated/deleted during the
+            # scrape; completing it directly is idempotent and tolerates a
+            # missing id (AD-003).
+            self.task_repo.update_task_status(task_id, "completed")
         if scrape_tasks:
             for scrape_task in scrape_tasks:
                 scrape_task.status = "completed"

@@ -136,7 +136,13 @@ func (c *Client) SubmitStats(infoHash, trackerURL string, success bool, seeds, p
 	return nil
 }
 
-func (c *Client) UploadTorrent(infoHash, name string, totalSize int64, torrentFileBytes []byte, files []tasks.TorrentFilePayload) error {
+func (c *Client) UploadTorrent(
+	infoHash, name string,
+	totalSize int64,
+	torrentFileBytes []byte,
+	files []tasks.TorrentFilePayload,
+	taskID string,
+) error {
 	reqURL := fmt.Sprintf("%s/worker/torrents", c.APIURL)
 
 	bodyBuf := &bytes.Buffer{}
@@ -145,6 +151,10 @@ func (c *Client) UploadTorrent(infoHash, name string, totalSize int64, torrentFi
 	_ = writer.WriteField("info_hash", infoHash)
 	_ = writer.WriteField("name", name)
 	_ = writer.WriteField("total_size", strconv.FormatInt(totalSize, 10))
+
+	if taskID != "" {
+		_ = writer.WriteField("task_id", taskID)
+	}
 
 	if len(files) > 0 {
 		filesJSON, err := json.Marshal(files)

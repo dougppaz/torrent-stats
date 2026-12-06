@@ -66,7 +66,8 @@ class TaskReconcilerService:
         created = 0
         deleted = 0
 
-        # 1. Reconcile scrape_torrent task
+        # 1. Reconcile scrape_torrent task: consolidate duplicates first
+        # (AD-005), then apply the expire logic on the survivor.
         scrape_torrent_tasks = [
             t for t in existing_tasks if t.task_type == "scrape_torrent"
         ]
@@ -78,7 +79,22 @@ class TaskReconcilerService:
                 reason="missing",
             )
             created += 1
-        elif not any(t.status == "completed" for t in scrape_torrent_tasks):
+        elif any(t.status == "completed" for t in scrape_torrent_tasks):
+            # AD-005 r1: keep the completed task(s), clear the others.
+            for task in scrape_torrent_tasks:
+                if task.status != "completed":
+                    self._delete_task(task, reason="superseded")
+                    deleted += 1
+        else:
+            if len(scrape_torrent_tasks) > 1:
+                # AD-005 r2: none completed -> keep the newest, drop the rest.
+                scrape_torrent_tasks.sort(
+                    key=lambda x: (x.created_at, x.id), reverse=True
+                )
+                for old_task in scrape_torrent_tasks[1:]:
+                    self._delete_task(old_task, reason="duplicate")
+                    deleted += 1
+                scrape_torrent_tasks = [scrape_torrent_tasks[0]]
             expired = [t for t in scrape_torrent_tasks if t.is_expired]
             if expired:
                 for task in expired:
@@ -127,7 +143,6 @@ class TaskReconcilerService:
             current_task = stat_tasks[0]
             if current_task.status != "completed" and current_task.is_expired:
                 self._delete_task(current_task, reason="expired")
-                deleted += 1
                 self._save_task(
                     TaskDocument(
                         info_hash=info_hash,
@@ -137,6 +152,7 @@ class TaskReconcilerService:
                     ),
                     reason="expired",
                 )
+                deleted += 1
                 created += 1
 
         kept = len(existing_tasks) - deleted
