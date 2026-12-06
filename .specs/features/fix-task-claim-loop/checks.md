@@ -115,8 +115,8 @@ Proof: run unit | test_reconcile_second_pass_reports_created_zero_deleted_zero P
 
 ## Handoff
 
-- **Settled mid-build:** none yet
-- **Dispatched:** none yet
-- **Boundary:** pending
-- **Abandoned:** none
+- **Settled mid-build:** none
+- **Dispatched:** Verifier - self-verified (degraded: no sub-agent mechanism), HEAD 8c4e511, returned; screens sub-agent - n/a (no captures)
+- **Boundary:** spec at `9007303` · S1 closed at `87a1557` · S2 closed at `c3e0ea7` · S3 closed at `a44c9d9` · verifier fix at `8c4e511`
+- **Abandoned:** a test premise for the generic-prefix branch of `list_by_prefix` — a prefix ending in `-` keeps the dash-replacement semantics (endkey `prefix[:-1] + "."`); the generic-prefix test now uses a non-dash prefix (else branch)
 - **Walked:** none - backend only, no captures/screens in this feature

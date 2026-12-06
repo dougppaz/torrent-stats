@@ -44,6 +44,18 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: plan.md Landing note in .specs/features/couchdb-mango-indexes (specs)
 - last seen: 2026-12-05T16:24:32Z
 
+### L-006 - A guarantee that a state can never be reached again needs the enforcing mechanism in the test, not only the indirect structural argument (ranges/queries) - assert the rejected value when it leaks through.
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `backend/tests` · harmful: 0
+- features: fix-task-claim-loop
+- evidence: C11 (backend/tests)
+- last seen: 2026-12-06T19:41:10Z
+
+### L-007 - CouchDB Mango _find has a server-side default limit of 25 and couchdb-python find() drops the bookmark - any equality lookup that can exceed 25 rows must page (e.g. _all_docs prefix scan) or add an explicit limit
+- signal: `spec_deviation` · recurrence: 1 feature(s) · scope: `backend/db` · harmful: 0
+- features: fix-task-claim-loop
+- evidence: SPEC_DEVIATION (backend/db)
+- last seen: 2026-12-06T19:41:10Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.

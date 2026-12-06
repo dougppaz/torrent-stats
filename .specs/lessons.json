@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 6,
+  "next_id": 8,
   "lessons": [
     {
       "id": "L-001",
@@ -94,6 +94,42 @@
       ],
       "created": "2026-12-05T16:24:32Z",
       "last_seen": "2026-12-05T16:24:32Z"
+    },
+    {
+      "id": "L-006",
+      "key": "weak_test::a guarantee that a state can never be reached again needs the enforcing mechanism in the test not only the indirect structural argument ranges queries assert the rejected value when it leaks through",
+      "text": "A guarantee that a state can never be reached again needs the enforcing mechanism in the test, not only the indirect structural argument (ranges/queries) - assert the rejected value when it leaks through.",
+      "signal": "weak_test",
+      "scope": "backend/tests",
+      "status": "candidate",
+      "features": [
+        "fix-task-claim-loop"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C11 (backend/tests)"
+      ],
+      "created": "2026-12-06T19:41:10Z",
+      "last_seen": "2026-12-06T19:41:10Z"
+    },
+    {
+      "id": "L-007",
+      "key": "spec_deviation::couchdb mango find has a server side default limit of 25 and couchdb python find drops the bookmark any equality lookup that can exceed 25 rows must page e g all docs prefix scan or add an explicit limit",
+      "text": "CouchDB Mango _find has a server-side default limit of 25 and couchdb-python find() drops the bookmark - any equality lookup that can exceed 25 rows must page (e.g. _all_docs prefix scan) or add an explicit limit",
+      "signal": "spec_deviation",
+      "scope": "backend/db",
+      "status": "candidate",
+      "features": [
+        "fix-task-claim-loop"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "SPEC_DEVIATION (backend/db)"
+      ],
+      "created": "2026-12-06T19:41:10Z",
+      "last_seen": "2026-12-06T19:41:10Z"
     }
   ]
 }
