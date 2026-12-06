@@ -44,7 +44,17 @@ def cli_main() -> int:
 
     tasks_parser = subparsers.add_parser("tasks", help="Manage task queue")
     tasks_subparsers = tasks_parser.add_subparsers(dest="action", required=True)
-    tasks_subparsers.add_parser("clear", help="Clear all tasks from the queue")
+    clear_parser = tasks_subparsers.add_parser(
+        "clear",
+        help="Clear tasks from the queue (all, or only non-completed ones)",
+    )
+    clear_parser.add_argument(
+        "--not-completed",
+        action="store_true",
+        help=(
+            "Delete only tasks whose status is not 'completed' (keeps completed tasks)"
+        ),
+    )
 
     args = parser.parse_args()
     log_level_str = getattr(args, "log_level", "INFO").upper()
@@ -100,8 +110,13 @@ def cli_main() -> int:
         db = client.get_db()
         docs = [db.get(doc_id) for doc_id in db if not doc_id.startswith("_")]
         count = 0
+        kept = 0
         for doc in docs:
             if doc:
+                if args.not_completed and doc.get("status") == "completed":
+                    kept += 1
+                    logger.debug("Kept completed task %s", doc.get("_id", "unknown"))
+                    continue
                 doc_id = doc.get("_id", "unknown")
                 db.delete(doc)
                 count += 1
@@ -109,6 +124,8 @@ def cli_main() -> int:
                 if count % 100 == 0:
                     logger.info("Deleted %d tasks...", count)
         logger.info("Task queue cleared successfully. Total %d task(s) deleted.", count)
+        if args.not_completed:
+            logger.info("Kept %d completed task(s).", kept)
         return 0
 
     return 0
