@@ -179,6 +179,25 @@ def test_task_repository_find_by_info_hash_empty_without_full_scan():
     mock_client.find_by_selector.assert_not_called()
 
 
+def test_find_claimable_ranges_exclude_completed_status():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.view.return_value = []
+    repo = TaskRepository(client=mock_client)
+
+    repo.find_claimable()
+
+    calls = mock_db.view.call_args_list
+    assert len(calls) == 3
+    startkeys = [c.kwargs["startkey"][0] for c in calls]
+    assert startkeys == ["pending", "claimed", "scraping"]
+    assert "completed" not in startkeys
+    # claimed and scraped ranges have a lease cutoff bound to now
+    assert calls[1].kwargs["endkey"][1] is not None
+    assert calls[2].kwargs["endkey"][1] is not None
+
+
 def test_tracker_stats_repository():
     mock_client = MagicMock()
     repo = TrackerStatsRepository(client=mock_client)
