@@ -20,3 +20,6 @@ build/
 # IDEs
 .idea/
 .vscode/
+
+# ai
+.specs/
