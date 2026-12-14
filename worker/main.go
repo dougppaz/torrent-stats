@@ -15,10 +15,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	log.Printf("Initializing worker with API URL: %s", config.APIURL)
+	log.Printf("Initializing worker with API URL: %s, listen port: %d", config.APIURL, config.ListenPort)
 
 	client := NewClient(config.APIURL, config.WorkerKey, config.HTTPTimeout)
-	worker := NewWorker(client, config.ClaimInterval, config.ScrapeTimeout)
+	worker := NewWorker(client, config.ClaimInterval, config.ScrapeTimeout, config.ListenPort)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

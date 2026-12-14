@@ -31,14 +31,15 @@ type TorrentFilePayload struct {
 type ScrapeTorrentHandler struct {
 	client        ScrapeClient
 	scrapeTimeout time.Duration
+	listenPort    int
 }
 
-func NewScrapeTorrentHandler(client ScrapeClient, scrapeTimeout time.Duration) *ScrapeTorrentHandler {
-	return &ScrapeTorrentHandler{client: client, scrapeTimeout: scrapeTimeout}
+func NewScrapeTorrentHandler(client ScrapeClient, scrapeTimeout time.Duration, listenPort int) *ScrapeTorrentHandler {
+	return &ScrapeTorrentHandler{client: client, scrapeTimeout: scrapeTimeout, listenPort: listenPort}
 }
 
 func (h *ScrapeTorrentHandler) Execute(taskID, infoHash string, trackers []string) error {
-	log.Printf("[INFO] Executing scrape_torrent for task_id=%s, info_hash=%s, trackers_count=%d, timeout=%v", taskID, infoHash, len(trackers), h.scrapeTimeout)
+	log.Printf("[INFO] Executing scrape_torrent for task_id=%s, info_hash=%s, trackers_count=%d, timeout=%v, listen_port=%d", taskID, infoHash, len(trackers), h.scrapeTimeout, h.listenPort)
 
 	cfg := torrent.NewDefaultClientConfig()
 	tmpDir, err := os.MkdirTemp("", "torrent-stats-worker-*")
@@ -52,6 +53,9 @@ func (h *ScrapeTorrentHandler) Execute(taskID, infoHash string, trackers []strin
 
 	cfg.DataDir = tmpDir
 	cfg.NoDefaultPortForwarding = true
+	if h.listenPort > 0 {
+		cfg.ListenPort = h.listenPort
+	}
 
 	client, err := torrent.NewClient(cfg)
 	if err != nil {

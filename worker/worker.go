@@ -13,13 +13,15 @@ type Worker struct {
 	client        *Client
 	claimInterval time.Duration
 	scrapeTimeout time.Duration
+	listenPort    int
 }
 
-func NewWorker(client *Client, claimInterval, scrapeTimeout time.Duration) *Worker {
+func NewWorker(client *Client, claimInterval, scrapeTimeout time.Duration, listenPort int) *Worker {
 	return &Worker{
 		client:        client,
 		claimInterval: claimInterval,
 		scrapeTimeout: scrapeTimeout,
+		listenPort:    listenPort,
 	}
 }
 
@@ -65,7 +67,7 @@ func (w *Worker) pollAndExecute() bool {
 }
 
 func (w *Worker) executeTaskStub(task *Task) {
-	scrapeTorrentHandler := tasks.NewScrapeTorrentHandler(w.client, w.scrapeTimeout)
+	scrapeTorrentHandler := tasks.NewScrapeTorrentHandler(w.client, w.scrapeTimeout, w.listenPort)
 	scrapeStatsHandler := tasks.NewScrapeStatsHandler(w.client)
 
 	switch task.TaskType {

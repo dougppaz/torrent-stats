@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -12,7 +13,12 @@ type Config struct {
 	ClaimInterval time.Duration
 	ScrapeTimeout time.Duration
 	HTTPTimeout   time.Duration
+	ListenPort    int
 }
+
+// DefaultListenPort mirrors the anacrolix/torrent default listen port (42069),
+// so an unconfigured worker keeps behaving exactly as before.
+const DefaultListenPort = 42069
 
 func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Config, error) {
 	fs := flag.NewFlagSet("worker", flag.ContinueOnError)
@@ -22,6 +28,7 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 	var claimIntervalFlag string
 	var scrapeTimeoutFlag string
 	var httpTimeoutFlag string
+	var listenPortFlag string
 
 	fs.StringVar(&apiURLFlag, "api-url", "", "API URL")
 	fs.StringVar(&apiURLFlag, "u", "", "API URL (shorthand)")
@@ -31,6 +38,8 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 	fs.StringVar(&claimIntervalFlag, "i", "", "Claim polling interval (shorthand)")
 	fs.StringVar(&scrapeTimeoutFlag, "scrape-timeout", "", "Metadata scrape timeout (e.g. 4m)")
 	fs.StringVar(&httpTimeoutFlag, "http-timeout", "", "HTTP client timeout (e.g. 120s)")
+	fs.StringVar(&listenPortFlag, "listen-port", "", "BitTorrent client listen port")
+	fs.StringVar(&listenPortFlag, "p", "", "BitTorrent client listen port (shorthand)")
 
 	if err := fs.Parse(arguments); err != nil {
 		return nil, err
@@ -92,6 +101,17 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 		}
 	}
 
+	listenPortStr := listenPortFlag
+	if listenPortStr == "" {
+		if val, ok := envLookup("TORRENT_STATS_LISTEN_PORT"); ok {
+			listenPortStr = val
+		} else if val, ok := envLookup("LISTEN_PORT"); ok {
+			listenPortStr = val
+		} else if val, ok := envLookup("TORRENT_LISTEN_PORT"); ok {
+			listenPortStr = val
+		}
+	}
+
 	if apiURL == "" {
 		return nil, fmt.Errorf("missing required parameter: API URL (--api-url, TORRENT_STATS_API_URL or API_URL)")
 	}
@@ -126,11 +146,24 @@ func ParseConfig(arguments []string, envLookup func(string) (string, bool)) (*Co
 		httpTimeout = d
 	}
 
+	listenPort := DefaultListenPort
+	if listenPortStr != "" {
+		port, err := strconv.Atoi(listenPortStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid listen port format %q: %w", listenPortStr, err)
+		}
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("invalid listen port %d: must be between 1 and 65535", port)
+		}
+		listenPort = port
+	}
+
 	return &Config{
 		APIURL:        apiURL,
 		WorkerKey:     workerKey,
 		ClaimInterval: claimInterval,
 		ScrapeTimeout: scrapeTimeout,
 		HTTPTimeout:   httpTimeout,
+		ListenPort:    listenPort,
 	}, nil
 }
