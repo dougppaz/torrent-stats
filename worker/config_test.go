@@ -171,3 +171,107 @@ func TestParseConfig_HTTPTimeoutWithEnv(t *testing.T) {
 		t.Errorf("expected HTTPTimeout 90s, got %v", cfg.HTTPTimeout)
 	}
 }
+
+func TestParseConfig_DefaultListenPort(t *testing.T) {
+	args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123"}
+	env := func(key string) (string, bool) { return "", false }
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.ListenPort != DefaultListenPort {
+		t.Errorf("expected default ListenPort %d, got %d", DefaultListenPort, cfg.ListenPort)
+	}
+}
+
+func TestParseConfig_ListenPortWithFlag(t *testing.T) {
+	args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123", "--listen-port", "51413"}
+	env := func(key string) (string, bool) { return "", false }
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.ListenPort != 51413 {
+		t.Errorf("expected ListenPort 51413, got %d", cfg.ListenPort)
+	}
+}
+
+func TestParseConfig_ListenPortWithShorthandFlag(t *testing.T) {
+	args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123", "-p", "6881"}
+	env := func(key string) (string, bool) { return "", false }
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.ListenPort != 6881 {
+		t.Errorf("expected ListenPort 6881, got %d", cfg.ListenPort)
+	}
+}
+
+func TestParseConfig_ListenPortWithEnv(t *testing.T) {
+	args := []string{}
+	env := func(key string) (string, bool) {
+		switch key {
+		case "TORRENT_STATS_API_URL":
+			return "http://env-api:8000", true
+		case "TORRENT_STATS_WORKER_KEY":
+			return "env-key", true
+		case "TORRENT_STATS_LISTEN_PORT":
+			return "42000", true
+		}
+		return "", false
+	}
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.ListenPort != 42000 {
+		t.Errorf("expected ListenPort 42000, got %d", cfg.ListenPort)
+	}
+}
+
+func TestParseConfig_ListenPortFlagPrecedenceOverEnv(t *testing.T) {
+	args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123", "--listen-port", "7000"}
+	env := func(key string) (string, bool) {
+		if key == "TORRENT_STATS_LISTEN_PORT" {
+			return "8000", true
+		}
+		return "", false
+	}
+
+	cfg, err := ParseConfig(args, env)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if cfg.ListenPort != 7000 {
+		t.Errorf("expected flag precedence ListenPort 7000, got %d", cfg.ListenPort)
+	}
+}
+
+func TestParseConfig_InvalidListenPort(t *testing.T) {
+	cases := map[string]string{
+		"not a number": "abc",
+		"zero":         "0",
+		"out of range": "65536",
+	}
+
+	for name, value := range cases {
+		t.Run(name, func(t *testing.T) {
+			args := []string{"--api-url", "http://localhost:8000", "--worker-key", "secret123", "--listen-port", value}
+			env := func(key string) (string, bool) { return "", false }
+
+			if _, err := ParseConfig(args, env); err == nil {
+				t.Fatalf("expected error for listen port %q, got nil", value)
+			}
+		})
+	}
+}

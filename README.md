@@ -148,6 +148,7 @@ The remote worker can be configured using environment variables or command-line 
 | `TORRENT_STATS_CLAIM_INTERVAL` | `--claim-interval` / `-i` | `30s` | Polling interval for claiming tasks |
 | `TORRENT_STATS_SCRAPE_TIMEOUT` | `--scrape-timeout` | `4m` | Timeout for scraping torrent metadata from DHT/trackers |
 | `TORRENT_STATS_HTTP_TIMEOUT` | `--http-timeout` | `120s` | HTTP client timeout for API requests (e.g. task claims and updates) |
+| `TORRENT_STATS_LISTEN_PORT` | `--listen-port` / `-p` | `42069` | Port the BitTorrent client listens on for peer connections (TCP/uTP and DHT) while scraping metadata. Must be between `1` and `65535`. |
 
 ### Command-Line Interface (CLI)
 
