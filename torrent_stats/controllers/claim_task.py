@@ -76,10 +76,10 @@ class TaskClaimController:
             logger.info("No claimable tasks available.")
             return None
 
-        # Prioritize scrape_torrent over scrape_stats, ordered by highest hit count to lowest, then creation date
+        # Task type does not affect priority: order by highest hit count first,
+        # using the oldest task as tie-breaker.
         candidates.sort(
             key=lambda x: (
-                0 if x.task_type == "scrape_torrent" else 1,
                 -self.hit_counter.get_hits(x.info_hash),
                 x.created_at,
             )

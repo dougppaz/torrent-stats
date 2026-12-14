@@ -819,3 +819,91 @@ def test_upload_torrent_marks_scrape_task_completed():
     assert task1.updated_at is not None
     assert task2.updated_at is not None
     mock_task_repo.delete.assert_not_called()
+
+
+def _claim_with_candidates(candidates: list[TaskDocument], hits: dict[str, int]) -> str:
+    mock_worker_key_repo = MagicMock()
+    mock_task_repo = MagicMock()
+    mock_tracker_stats_repo = MagicMock()
+
+    mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
+        _id="hash1", key_hash="hash1"
+    )
+    by_id = {candidate.id: candidate for candidate in candidates}
+    mock_task_repo.find_claimable.return_value = candidates
+    mock_task_repo.update_task_status.side_effect = lambda **kwargs: by_id[
+        kwargs["task_id"]
+    ]
+    mock_tracker_stats_repo.find_by_info_hash.return_value = []
+
+    app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
+    app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
+    app.dependency_overrides[get_tracker_stats_repository] = lambda: (
+        mock_tracker_stats_repo
+    )
+    app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
+        get_hits=lambda h: hits.get(h, 0)
+    )
+
+    try:
+        response = client.post(
+            "/worker/tasks/claim", headers={"X-Worker-Key": "valid-key"}
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    task_id: str = response.json()["task_id"]
+    return task_id
+
+
+def test_claim_prioritizes_highest_hits_over_task_type():
+    older = datetime.now(UTC) - timedelta(days=2)
+    newest = datetime.now(UTC)
+    stats_high_hits = TaskDocument(
+        _id="task-stats",
+        info_hash="hash-high",
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url="udp://tracker.test:1337",
+        created_at=newest,
+    )
+    torrent_no_hits = TaskDocument(
+        _id="task-torrent",
+        info_hash="hash-low",
+        task_type="scrape_torrent",
+        status="pending",
+        created_at=older,
+    )
+
+    claimed = _claim_with_candidates(
+        [torrent_no_hits, stats_high_hits],
+        hits={"hash-high": 10, "hash-low": 0},
+    )
+
+    assert claimed == "task-stats"
+
+
+def test_claim_uses_oldest_task_as_tie_breaker_with_equal_hits():
+    old_stats = TaskDocument(
+        _id="task-old-stats",
+        info_hash="hash-equal",
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url="udp://tracker.test:1337",
+        created_at=datetime.now(UTC) - timedelta(days=3),
+    )
+    new_torrent = TaskDocument(
+        _id="task-new-torrent",
+        info_hash="hash-equal",
+        task_type="scrape_torrent",
+        status="pending",
+        created_at=datetime.now(UTC),
+    )
+
+    claimed = _claim_with_candidates(
+        [new_torrent, old_stats],
+        hits={"hash-equal": 5},
+    )
+
+    assert claimed == "task-old-stats"
