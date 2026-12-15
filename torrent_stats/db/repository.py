@@ -17,6 +17,23 @@ from torrent_stats.db.models import (
 T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger(__name__)
 
+CLAIMABLE_STATUSES = ("pending", "claimed", "scraping")
+
+
+def _claim_key(moment: datetime) -> str:
+    """Serialize a datetime exactly as the stored task documents do (UTC, ``Z``)."""
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _claimable_ranges(now: datetime) -> dict[str, tuple[list[Any], list[Any]]]:
+    """Map each claimable status to the key range of its page in ``claimable_age``."""
+    now_key = _claim_key(now)
+    return {
+        "pending": (["pending", ""], ["pending", {}]),
+        "claimed": (["claimed", ""], ["claimed", now_key, {}]),
+        "scraping": (["scraping", ""], ["scraping", now_key, {}]),
+    }
+
 
 class BaseRepository(Generic[T]):
     def __init__(self, model_class: type[T], client: CouchDBClient) -> None:
@@ -151,10 +168,11 @@ class TaskRepository(BaseRepository[TaskDocument]):
             doc = db.get(design_id)
             claimable_map = """
             function(doc) {
-                if (doc.status) {
-                    var lease = doc.lease_expires_at ? doc.lease_expires_at : "";
-                    emit([doc.status, lease], null);
+                if (doc.status !== "pending" && doc.status !== "claimed"
+                        && doc.status !== "scraping") {
+                    return;
                 }
+                emit([doc.status, doc.lease_expires_at || "", doc.created_at || ""], null);
             }
             """
             metrics_map = """
@@ -169,7 +187,7 @@ class TaskRepository(BaseRepository[TaskDocument]):
                     {
                         "_id": design_id,
                         "views": {
-                            "claimable": {"map": claimable_map},
+                            "claimable_age": {"map": claimable_map},
                             "metrics": {"map": metrics_map, "reduce": "_count"},
                         },
                     }
@@ -178,8 +196,12 @@ class TaskRepository(BaseRepository[TaskDocument]):
                 updated = False
                 if "views" not in doc:
                     doc["views"] = {}
-                if "claimable" not in doc["views"]:
-                    doc["views"]["claimable"] = {"map": claimable_map}
+                if "claimable_age" not in doc["views"]:
+                    doc["views"]["claimable_age"] = {"map": claimable_map}
+                    updated = True
+                if "claimable" in doc["views"]:
+                    # The bounded, age-ordered view replaces the unbounded one.
+                    del doc["views"]["claimable"]
                     updated = True
                 if "metrics" not in doc["views"]:
                     doc["views"]["metrics"] = {"map": metrics_map, "reduce": "_count"}
@@ -214,38 +236,67 @@ class TaskRepository(BaseRepository[TaskDocument]):
         docs = self.client.list_by_prefix(f"task-{info_hash}-")
         return [TaskDocument.model_validate(d) for d in docs]
 
-    def find_claimable(self) -> list[TaskDocument]:
-        now_iso = datetime.now(UTC).isoformat()
-        claimable_statuses = ("pending", "claimed", "scraping")
+    def find_claimable(
+        self,
+        limit: int | None = None,
+        cursors: dict[str, list[Any]] | None = None,
+    ) -> tuple[list[TaskDocument], dict[str, list[Any]]]:
+        """Return one page of claimable tasks and the cursors of the next page.
+
+        Each claimable status is read through its own range of ``tasks/claimable_age``,
+        bounded by ``limit`` rows, so the cost of a claim no longer follows the size of
+        the queue. ``cursors`` continues a previous page: it maps a status to the last
+        view key already read, and the next page starts right after it.
+        """
+        now = datetime.now(UTC)
+        ranges = _claimable_ranges(now)
+        buckets = list(cursors) if cursors else list(ranges)
         try:
             db = self.client.get_db()
-            docs: list[dict[str, Any]] = []
-            for status in claimable_statuses:
-                endkey: Any = {} if status == "pending" else now_iso
-                res = db.view(
-                    "tasks/claimable",
-                    startkey=[status, ""],
-                    endkey=[status, endkey],
-                    include_docs=True,
-                )
-                for row in res:
+            docs: list[TaskDocument] = []
+            next_cursors: dict[str, list[Any]] = {}
+            for bucket in buckets:
+                startkey, endkey = ranges[bucket]
+                options: dict[str, Any] = {
+                    "startkey": startkey,
+                    "endkey": endkey,
+                    "include_docs": True,
+                }
+                if cursors and bucket in cursors:
+                    options["startkey"] = cursors[bucket]
+                    options["skip"] = 1
+                if limit is not None and limit > 0:
+                    options["limit"] = limit
+                rows_read = 0
+                last_key: list[Any] | None = None
+                for row in db.view("tasks/claimable_age", **options):
+                    rows_read += 1
+                    last_key = list(row.key) if row.key is not None else None
                     # Defensive guard: a completed/failed task must never be
                     # claimable even if the view index leaks it into a range.
-                    if row.doc and row.doc.get("status") == status:
-                        docs.append(row.doc)
-            return [TaskDocument.model_validate(dict(d)) for d in docs]
+                    if row.doc and row.doc.get("status") == bucket:
+                        docs.append(TaskDocument.model_validate(dict(row.doc)))
+                if (
+                    limit is not None
+                    and limit > 0
+                    and rows_read == limit
+                    and last_key is not None
+                ):
+                    next_cursors[bucket] = last_key
+            return docs, next_cursors
         except Exception:
             logger.debug(
-                "Failed to query tasks/claimable view, falling back", exc_info=True
+                "Failed to query tasks/claimable_age view, falling back",
+                exc_info=True,
             )
             db = self.client.get_db()
             all_docs = [db.get(doc_id) for doc_id in db if not doc_id.startswith("_")]
             fallback = [
                 d
                 for d in all_docs
-                if d is not None and d.get("status") in claimable_statuses
+                if d is not None and d.get("status") in CLAIMABLE_STATUSES
             ]
-            return [TaskDocument.model_validate(d) for d in fallback]
+            return [TaskDocument.model_validate(d) for d in fallback], {}
 
     def update_task_status(
         self,

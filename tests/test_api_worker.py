@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
+from torrent_stats.controllers.claim_task import TaskClaimController
 from torrent_stats.db.models import (
     TaskDocument,
     TorrentMetadata,
@@ -19,6 +20,7 @@ from torrent_stats.interfaces.api.depends import (
     get_worker_key_repository,
 )
 from torrent_stats.interfaces.api.main import app
+from torrent_stats.settings import task_settings
 
 client = TestClient(app)
 
@@ -46,7 +48,7 @@ def test_worker_unauthorized():
 def test_worker_allow_any_key(mock_worker_settings):
     mock_task_repo = MagicMock()
     mock_worker_settings.worker_allow_any_key = True
-    mock_task_repo.find_claimable.return_value = []
+    mock_task_repo.find_claimable.return_value = ([], {})
 
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
 
@@ -65,7 +67,7 @@ def test_worker_claim_task_no_content():
     mock_worker_key_repo.find_by_key_hash.return_value = WorkerKey(
         _id="hash1", key_hash="hash1"
     )
-    mock_task_repo.find_claimable.return_value = []
+    mock_task_repo.find_claimable.return_value = ([], {})
 
     app.dependency_overrides[get_worker_key_repository] = lambda: mock_worker_key_repo
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
@@ -92,7 +94,7 @@ def test_worker_claim_task_success():
         task_type="scrape_torrent",
         status="pending",
     )
-    mock_task_repo.find_claimable.return_value = [task]
+    mock_task_repo.find_claimable.return_value = ([task], {})
     mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
         info_hash="abc123456",
     )
@@ -131,7 +133,7 @@ def test_worker_claim_task_success():
         mock_tracker_stats_repo
     )
     app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
-        get_hits=lambda h: 0
+        get_hits_bulk=lambda hs: {h: 0 for h in hs}
     )
 
     try:
@@ -164,7 +166,7 @@ def test_claim_response_contains_every_tracker_of_the_hash():
         task_type="scrape_torrent",
         status="pending",
     )
-    mock_task_repo.find_claimable.return_value = [task]
+    mock_task_repo.find_claimable.return_value = ([task], {})
     mock_task_repo.update_task_status.side_effect = lambda *args, **kwargs: task
     mock_torrent_repo.find_by_info_hash.return_value = TorrentMetadata(
         info_hash=VALID_HASH
@@ -182,7 +184,7 @@ def test_claim_response_contains_every_tracker_of_the_hash():
         mock_tracker_stats_repo
     )
     app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
-        get_hits=lambda h: 0
+        get_hits_bulk=lambda hs: {h: 0 for h in hs}
     )
 
     try:
@@ -237,7 +239,7 @@ def test_worker_claim_task_expired_lease_and_cooldowns():
         status="pending",
         tracker_url="udp://tracker:1337",
     )
-    mock_task_repo.find_claimable.return_value = [task_expired, task_fresh_stats]
+    mock_task_repo.find_claimable.return_value = ([task_expired, task_fresh_stats], {})
 
     def update_mock_expired(
         task_id: str,
@@ -264,7 +266,7 @@ def test_worker_claim_task_expired_lease_and_cooldowns():
     app.dependency_overrides[get_task_repository] = lambda: mock_task_repo
     app.dependency_overrides[get_torrent_repository] = lambda: mock_torrent_repo
     app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
-        get_hits=lambda h: 0
+        get_hits_bulk=lambda hs: {h: 0 for h in hs}
     )
 
     try:
@@ -308,7 +310,7 @@ def test_worker_claim_task_does_not_delete_duplicates():
         tracker_url="udp://tracker.test:1337",
         status="pending",
     )
-    mock_task_repo.find_claimable.return_value = [pending, duplicate_stats]
+    mock_task_repo.find_claimable.return_value = ([pending, duplicate_stats], {})
     mock_task_repo.find_by_info_hash.return_value = [
         pending,
         completed,
@@ -345,7 +347,7 @@ def test_worker_claim_task_does_not_delete_duplicates():
         mock_tracker_stats_repo
     )
     app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
-        get_hits=lambda h: 0
+        get_hits_bulk=lambda hs: {h: 0 for h in hs}
     )
 
     try:
@@ -830,7 +832,7 @@ def _claim_with_candidates(candidates: list[TaskDocument], hits: dict[str, int])
         _id="hash1", key_hash="hash1"
     )
     by_id = {candidate.id: candidate for candidate in candidates}
-    mock_task_repo.find_claimable.return_value = candidates
+    mock_task_repo.find_claimable.return_value = (candidates, {})
     mock_task_repo.update_task_status.side_effect = lambda **kwargs: by_id[
         kwargs["task_id"]
     ]
@@ -842,7 +844,7 @@ def _claim_with_candidates(candidates: list[TaskDocument], hits: dict[str, int])
         mock_tracker_stats_repo
     )
     app.dependency_overrides[get_hit_counter_service] = lambda: MagicMock(
-        get_hits=lambda h: hits.get(h, 0)
+        get_hits_bulk=lambda hs: {h: hits.get(h, 0) for h in hs}
     )
 
     try:
@@ -907,3 +909,162 @@ def test_claim_uses_oldest_task_as_tie_breaker_with_equal_hits():
     )
 
     assert claimed == "task-old-stats"
+
+
+def _claim_controller(task_repo, hits=None):
+    hit_counter = MagicMock()
+    hit_counter.get_hits_bulk.side_effect = lambda hashes: {
+        info_hash: (hits or {}).get(info_hash, 0) for info_hash in hashes
+    }
+    return TaskClaimController(
+        task_repository=task_repo,
+        torrent_repository=MagicMock(),
+        tracker_stats_repository=MagicMock(find_by_info_hash=lambda _: []),
+        hit_counter=hit_counter,
+    )
+
+
+def _cooled_stats_task(task_id="task-cooled"):
+    return TaskDocument(
+        _id=task_id,
+        info_hash="hash-cooled",
+        task_type="scrape_stats",
+        status="pending",
+        tracker_url="udp://tracker.test:1337",
+        tracker_updated_at=datetime.now(UTC),
+    )
+
+
+def test_claim_reads_the_next_page_when_the_page_holds_no_eligible_task():
+    eligible = TaskDocument(
+        _id="task-eligible",
+        info_hash="hash-eligible",
+        status="pending",
+        created_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    cursor = {"pending": ["pending", "", "2026-01-01T00:00:00Z"]}
+    task_repo = MagicMock()
+    task_repo.find_claimable.side_effect = [
+        ([_cooled_stats_task()], cursor),
+        ([eligible], {}),
+    ]
+    task_repo.update_task_status.side_effect = lambda **kwargs: eligible
+
+    response = _claim_controller(task_repo).claim_task()
+
+    assert response is not None
+    assert response.task_id == "task-eligible"
+    assert task_repo.find_claimable.call_count == 2
+    assert task_repo.find_claimable.call_args_list[0].kwargs["cursors"] is None
+    assert task_repo.find_claimable.call_args_list[1].kwargs["cursors"] == cursor
+
+
+def test_claim_stops_paging_at_the_first_page_holding_an_eligible_task():
+    eligible = TaskDocument(_id="task-eligible", info_hash="hash", status="pending")
+    task_repo = MagicMock()
+    task_repo.find_claimable.return_value = (
+        [eligible],
+        {"pending": ["pending", "", "k"]},
+    )
+    task_repo.update_task_status.side_effect = lambda **kwargs: eligible
+
+    response = _claim_controller(task_repo).claim_task()
+
+    assert response is not None
+    assert response.task_id == "task-eligible"
+    assert task_repo.find_claimable.call_count == 1
+
+
+def test_claim_pages_without_budget_until_the_ranges_end():
+    task_repo = MagicMock()
+    cooled = _cooled_stats_task()
+    task_repo.find_claimable.side_effect = [
+        ([cooled], {"pending": ["pending", "", "a"]}),
+        ([cooled], {"pending": ["pending", "", "b"]}),
+        ([cooled], {}),
+    ]
+
+    assert _claim_controller(task_repo).claim_task() is None
+    assert task_repo.find_claimable.call_count == 3
+    task_repo.update_task_status.assert_not_called()
+
+
+def test_claim_answers_204_when_the_page_budget_is_reached():
+    task_repo = MagicMock()
+    cooled = _cooled_stats_task()
+    task_repo.find_claimable.return_value = (
+        [cooled],
+        {"pending": ["pending", "", "a"]},
+    )
+
+    with patch.object(task_settings, "tasks_claim_max_pages", 2):
+        assert _claim_controller(task_repo).claim_task() is None
+
+    assert task_repo.find_claimable.call_count == 2
+
+
+def test_claim_orders_the_page_by_hits_with_a_single_bulk_lookup():
+    no_hits = TaskDocument(
+        _id="task-old",
+        info_hash="hash-cold",
+        status="pending",
+        created_at=datetime.now(UTC) - timedelta(days=2),
+    )
+    hot = TaskDocument(_id="task-hot", info_hash="hash-hot", status="pending")
+    task_repo = MagicMock()
+    task_repo.find_claimable.return_value = ([no_hits, hot], {})
+    task_repo.update_task_status.side_effect = lambda **kwargs: hot
+
+    controller = _claim_controller(task_repo, hits={"hash-hot": 10})
+    response = controller.claim_task()
+
+    assert response is not None
+    assert response.task_id == "task-hot"
+    controller.hit_counter.get_hits_bulk.assert_called_once_with(
+        ["hash-cold", "hash-hot"]
+    )
+
+
+def test_claim_breaks_a_hit_tie_by_created_at_then_id():
+    same_instant = datetime.now(UTC)
+    first = TaskDocument(
+        _id="task-b", info_hash="hash", status="pending", created_at=same_instant
+    )
+    second = TaskDocument(
+        _id="task-a", info_hash="hash", status="pending", created_at=same_instant
+    )
+    task_repo = MagicMock()
+    task_repo.find_claimable.return_value = ([first, second], {})
+    task_repo.update_task_status.side_effect = lambda **kwargs: second
+
+    response = _claim_controller(task_repo).claim_task()
+
+    assert response is not None
+    assert task_repo.update_task_status.call_args.kwargs["task_id"] == "task-a"
+
+
+def test_eligibility_gate_keeps_the_failure_and_stats_cooldowns():
+    controller = _claim_controller(MagicMock())
+    now = datetime.now(UTC)
+
+    failed_recent = TaskDocument(
+        _id="task-failed-recent",
+        info_hash="hash",
+        status="failed",
+        last_attempt_at=now - timedelta(minutes=1),
+    )
+    failed_expired = TaskDocument(
+        _id="task-failed-expired",
+        info_hash="hash",
+        status="failed",
+        last_attempt_at=now - timedelta(hours=2),
+    )
+    cooled_stats = _cooled_stats_task()
+    stale_stats = cooled_stats.model_copy(
+        update={"tracker_updated_at": now - timedelta(hours=2)}
+    )
+
+    assert controller._is_eligible(failed_recent, now) is False
+    assert controller._is_eligible(failed_expired, now) is True
+    assert controller._is_eligible(cooled_stats, now) is False
+    assert controller._is_eligible(stale_stats, now) is True
