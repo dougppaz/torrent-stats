@@ -90,8 +90,10 @@ def test_task_repository_find_claimable():
     mock_client.get_db.return_value = mock_db
 
     row1 = MagicMock()
+    row1.key = ["pending", "", "2026-01-01T00:00:00Z"]
     row1.doc = {"_id": "t1", "info_hash": "abc", "status": "pending"}
     row2 = MagicMock()
+    row2.key = ["claimed", "2020-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
     row2.doc = {
         "_id": "t2",
         "info_hash": "def",
@@ -102,10 +104,91 @@ def test_task_repository_find_claimable():
     mock_db.view.side_effect = [[row1], [row2], []]
 
     repo = TaskRepository(client=mock_client)
-    tasks = repo.find_claimable()
+    tasks, cursors = repo.find_claimable(limit=200)
     assert len(tasks) == 2
     assert tasks[0].id == "t1"
     assert tasks[1].id == "t2"
+    # a page shorter than the limit exhausts nothing, so no cursor survives
+    assert cursors == {}
+    for view_call in mock_db.view.call_args_list:
+        assert view_call.kwargs["limit"] == 200
+        assert view_call.kwargs["include_docs"] is True
+
+
+def test_task_repository_find_claimable_returns_one_cursor_per_full_range():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+
+    def full_page(startkey, endkey=None):
+        row = MagicMock()
+        row.key = [startkey[0], startkey[1], "2026-01-01T00:00:00Z"]
+        row.doc = {"_id": f"t-{startkey[0]}", "info_hash": "abc", "status": startkey[0]}
+        return [row]
+
+    mock_db.view.side_effect = lambda name, **kw: full_page(kw["startkey"])
+
+    repo = TaskRepository(client=mock_client)
+    tasks, cursors = repo.find_claimable(limit=1)
+
+    assert [t.id for t in tasks] == ["t-pending", "t-claimed", "t-scraping"]
+    assert cursors == {
+        "pending": ["pending", "", "2026-01-01T00:00:00Z"],
+        "claimed": ["claimed", "", "2026-01-01T00:00:00Z"],
+        "scraping": ["scraping", "", "2026-01-01T00:00:00Z"],
+    }
+
+
+def test_task_repository_find_claimable_continues_after_the_cursors():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.view.return_value = []
+
+    repo = TaskRepository(client=mock_client)
+    cursors = {"claimed": ["claimed", "2020-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]}
+    tasks, next_cursors = repo.find_claimable(limit=10, cursors=cursors)
+
+    assert tasks == []
+    assert next_cursors == {}
+    view_call = mock_db.view.call_args_list[0]
+    assert view_call.kwargs["startkey"] == cursors["claimed"]
+    assert view_call.kwargs["skip"] == 1
+    # a continuing page touches only the ranges the cursor still names
+    assert len(mock_db.view.call_args_list) == 1
+
+
+def test_task_repository_find_claimable_without_limit_reads_whole_ranges():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.view.return_value = []
+
+    repo = TaskRepository(client=mock_client)
+    _, cursors = repo.find_claimable()
+
+    assert cursors == {}
+    for view_call in mock_db.view.call_args_list:
+        assert "limit" not in view_call.kwargs
+
+
+def test_task_repository_find_claimable_falls_back_to_whole_database():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.view.side_effect = Exception("view is gone")
+    mock_db.__iter__.return_value = iter(["t1", "_design/tasks"])
+    mock_db.get.return_value = {
+        "_id": "t1",
+        "info_hash": "abc",
+        "status": "pending",
+    }
+
+    repo = TaskRepository(client=mock_client)
+    tasks, cursors = repo.find_claimable(limit=200)
+
+    assert [t.id for t in tasks] == ["t1"]
+    assert cursors == {}
 
 
 def test_task_repository_count_by_type_and_status():
@@ -208,7 +291,7 @@ def test_find_claimable_ranges_exclude_completed_status():
     mock_db.view.side_effect = fake_view
     repo = TaskRepository(client=mock_client)
 
-    claimable = repo.find_claimable()
+    claimable, _ = repo.find_claimable()
 
     # the completed row leaked into a claimable range must NOT be returned
     ids = [t.id for t in claimable]
@@ -217,8 +300,11 @@ def test_find_claimable_ranges_exclude_completed_status():
     ranges = [c.kwargs["startkey"][0] for c in mock_db.view.call_args_list]
     assert ranges == ["pending", "claimed", "scraping"]
     assert "completed" not in ranges
-    # claimed/scraping ranges are bounded by an ISO cutoff parsed close to now
+    # every range is ordered by creation date, so its endkey closes on a sentinel
+    assert mock_db.view.call_args_list[0].kwargs["endkey"] == ["pending", {}]
+    # claimed/scraping ranges are bounded by a UTC cutoff parsed close to now
     endkey = mock_db.view.call_args_list[1].kwargs["endkey"][1]
+    assert str(endkey).endswith("Z")
     parsed = datetime.fromisoformat(str(endkey))
     assert (datetime.now(UTC) - parsed).total_seconds() < 1
 
@@ -355,3 +441,53 @@ def test_couchdb_client_create_db():
         db = client.get_db()
         assert db == mock_db
         mock_server.create.assert_called_once_with("testdb")
+
+
+def test_task_repository_creates_claimable_age_view():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.get.return_value = None
+
+    TaskRepository(client=mock_client)
+
+    saved = mock_db.save.call_args.args[0]
+    assert saved["_id"] == "_design/tasks"
+    assert set(saved["views"]) == {"claimable_age", "metrics"}
+    assert "doc.created_at" in saved["views"]["claimable_age"]["map"]
+
+
+def test_task_repository_replaces_the_unbounded_claimable_view():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.get.return_value = {
+        "_id": "_design/tasks",
+        "views": {
+            "claimable": {"map": "old"},
+            "metrics": {"map": "m", "reduce": "_count"},
+        },
+    }
+
+    TaskRepository(client=mock_client)
+
+    saved = mock_db.save.call_args.args[0]
+    assert "claimable" not in saved["views"]
+    assert set(saved["views"]) == {"claimable_age", "metrics"}
+
+
+def test_task_repository_keeps_view_document_when_already_current():
+    mock_client = MagicMock()
+    mock_db = MagicMock()
+    mock_client.get_db.return_value = mock_db
+    mock_db.get.return_value = {
+        "_id": "_design/tasks",
+        "views": {
+            "claimable_age": {"map": "current"},
+            "metrics": {"map": "m", "reduce": "_count"},
+        },
+    }
+
+    TaskRepository(client=mock_client)
+
+    mock_db.save.assert_not_called()

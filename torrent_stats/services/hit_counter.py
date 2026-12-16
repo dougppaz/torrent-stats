@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import redis
@@ -36,6 +37,33 @@ class HitCounterService:
         )
 
         return total_hits, last_hit_at
+
+    def get_hits_bulk(self, info_hashes: Sequence[str]) -> dict[str, int]:
+        """Return the 12-hour hit total of every info_hash in a single ``mget``."""
+        hashes = list(dict.fromkeys(info_hashes))
+        if not hashes:
+            return {}
+        now = datetime.now(UTC)
+        bucket_strs = [
+            (now - timedelta(hours=i)).strftime("%Y-%m-%d-%H") for i in range(12)
+        ]
+        keys: list[str] = []
+        spans: list[tuple[str, int]] = []
+        for info_hash in hashes:
+            keys.extend(
+                f"torrent:hits:{info_hash}:{bucket_str}" for bucket_str in bucket_strs
+            )
+            spans.append((info_hash, len(keys)))
+
+        values = self.redis_client.mget(keys)
+        totals: dict[str, int] = {}
+        start = 0
+        for info_hash, end in spans:
+            totals[info_hash] = sum(
+                int(value) for value in values[start:end] if value is not None
+            )
+            start = end
+        return totals
 
     def get_hits(self, info_hash: str) -> int:
         now = datetime.now(UTC)

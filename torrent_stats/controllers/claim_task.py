@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 from torrent_stats.db.models import TaskDocument
 from torrent_stats.db.repository import (
@@ -29,59 +30,81 @@ class TaskClaimController:
         self.tracker_stats_repo = tracker_stats_repository
         self.hit_counter = hit_counter
 
+    def _is_eligible(self, task: TaskDocument, now: datetime) -> bool:
+        # Check failure cooldown
+        if task.last_attempt_at and task.status == "failed":
+            cooldown_seconds = (
+                task_settings.tasks_scrape_torrent_failure_cooldown_seconds
+                if task.task_type == "scrape_torrent"
+                else task_settings.tasks_scrape_stats_failure_cooldown_seconds
+            )
+            if (now - task.last_attempt_at).total_seconds() < cooldown_seconds:
+                logger.debug(
+                    "Task %s skipped: failure cooldown active (last attempt at %s).",
+                    task.id,
+                    task.last_attempt_at,
+                )
+                return False
+
+        if (
+            task.task_type == "scrape_stats"
+            and task.tracker_url
+            and task.tracker_updated_at is not None
+            and (now - task.tracker_updated_at).total_seconds()
+            < task_settings.tasks_scrape_stats_cooldown_seconds
+        ):
+            logger.debug(
+                "Task %s skipped: stats update cooldown active for tracker %s.",
+                task.id,
+                task.tracker_url,
+            )
+            return False
+
+        return True
+
+    def _claim_candidates(self, now: datetime) -> list[TaskDocument]:
+        """Read pages until one holds an eligible task, or the pages run out."""
+        limit = task_settings.tasks_claim_window_size
+        max_pages = task_settings.tasks_claim_max_pages
+        cursors: dict[str, list[Any]] | None = None
+        pages = 0
+        while True:
+            page, cursors = self.task_repo.find_claimable(limit=limit, cursors=cursors)
+            pages += 1
+            logger.debug(
+                "Claim page %d read: %d task(s) (page limit: %s, cursors left: %s).",
+                pages,
+                len(page),
+                limit,
+                sorted(cursors),
+            )
+            candidates = [task for task in page if self._is_eligible(task, now)]
+            if candidates or not cursors:
+                return candidates
+            if max_pages > 0 and pages >= max_pages:
+                logger.info(
+                    "Claim page budget exhausted after %d page(s); no claimable task.",
+                    pages,
+                )
+                return candidates
+
     def claim_task(self) -> TaskClaimResponse | None:
         now = datetime.now(UTC)
-        all_tasks = self.task_repo.find_claimable()
-        logger.debug(
-            "Evaluating task claim. Total tasks in repository: %d", len(all_tasks)
-        )
-
-        candidates: list[TaskDocument] = []
-        for task in all_tasks:
-            # Check failure cooldown
-            if task.last_attempt_at and task.status == "failed":
-                cooldown_seconds = (
-                    task_settings.tasks_scrape_torrent_failure_cooldown_seconds
-                    if task.task_type == "scrape_torrent"
-                    else task_settings.tasks_scrape_stats_failure_cooldown_seconds
-                )
-                if (now - task.last_attempt_at).total_seconds() < cooldown_seconds:
-                    logger.debug(
-                        "Task %s skipped: failure cooldown active (last attempt at %s).",
-                        task.id,
-                        task.last_attempt_at,
-                    )
-                    continue
-
-            if (
-                task.task_type == "scrape_stats"
-                and task.tracker_url
-                and task.tracker_updated_at is not None
-                and (now - task.tracker_updated_at).total_seconds()
-                < task_settings.tasks_scrape_stats_cooldown_seconds
-            ):
-                logger.debug(
-                    "Task %s skipped: stats update cooldown active for tracker %s.",
-                    task.id,
-                    task.tracker_url,
-                )
-                continue
-
-            logger.debug(
-                "Task %s (type: %s) added as claim candidate.", task.id, task.task_type
-            )
-            candidates.append(task)
+        candidates = self._claim_candidates(now)
 
         if not candidates:
             logger.info("No claimable tasks available.")
             return None
 
+        hits = self.hit_counter.get_hits_bulk([task.info_hash for task in candidates])
+
         # Task type does not affect priority: order by highest hit count first,
         # using the oldest task as tie-breaker.
         candidates.sort(
             key=lambda x: (
-                -self.hit_counter.get_hits(x.info_hash),
+                -hits.get(x.info_hash, 0),
                 x.created_at,
+                x.id,
             )
         )
 

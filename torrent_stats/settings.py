@@ -44,6 +44,8 @@ class TaskSettings(BaseSettings):
     tasks_scrape_torrent_failure_cooldown_seconds: int = 3600
     tasks_scrape_stats_cooldown_seconds: int = 30 * 60
     tasks_lease_seconds: int = 300
+    tasks_claim_window_size: int = 200
+    tasks_claim_max_pages: int = 0
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

@@ -101,6 +101,8 @@ The API service can be configured using the following environment variables (or 
 | `TASKS_SCRAPE_TORRENT_FAILURE_COOLDOWN_SECONDS` | `3600` (1 hour) | Failure cooldown before retrying a failed torrent scrape task |
 | `TASKS_SCRAPE_STATS_COOLDOWN_SECONDS` | `1800` (30 minutes) | Update cooldown before re-scraping tracker stats |
 | `TASKS_LEASE_SECONDS` | `300` (5 minutes) | Task lease/ACK timeout for active workers |
+| `TASKS_CLAIM_WINDOW_SIZE` | `200` | Rows read per claimable range (`pending`, `claimed`, `scraping`) on each claim page; `0` means no limit |
+| `TASKS_CLAIM_MAX_PAGES` | `0` | Pages a single claim may read when a page holds no claimable task; `0` means no budget (read until a claimable task is found or the ranges end) |
 | `WORKER_KEY_SALT` | `change-this-salt-in-production` | Salt used for secure HMAC-SHA256 hashing of worker API keys |
 | `WORKER_ALLOW_ANY_KEY` | `false` | Allow any worker key (development/testing only) |
 | `CURRENT_STORAGE_PROFILE` | `default` | Active storage profile key to use for uploads |
